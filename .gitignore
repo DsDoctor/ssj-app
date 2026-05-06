@@ -1,5 +1,6 @@
 # Xcode
 DerivedData/
+.DerivedData/
 build/
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
