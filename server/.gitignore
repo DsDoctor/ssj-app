@@ -1,0 +1,8 @@
+__pycache__/
+*.db*
+*.pem
+.config/
+config.json
+ledger-daily-*.json
+ledger-manual-*.json
+ledger-before-restore-*.json

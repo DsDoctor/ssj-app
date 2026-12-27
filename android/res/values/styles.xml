@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">记账</string>
+    <color name="paper">#FCF6EE</color>
+    <color name="teal">#073D42</color>
+    <style name="LedgerTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">@color/paper</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:colorAccent">@color/teal</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

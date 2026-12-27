@@ -1,0 +1,48 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:paddingStart="6dp" android:paddingEnd="3dp" android:clipToOutline="true"
+    android:orientation="horizontal" android:background="@drawable/widget_paper">
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent"
+        android:layout_weight="4" android:orientation="vertical">
+        <LinearLayout style="@style/WidgetRow">
+            <LinearLayout android:id="@+id/widget_cell1" style="@style/WidgetCell">
+                <ImageView android:id="@+id/widget_icon1" style="@style/WidgetIcon" android:src="@drawable/glyph_bowl_chopsticks" />
+                <TextView android:id="@+id/widget_name1" style="@style/WidgetName" android:text="正餐" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_cell2" style="@style/WidgetCell">
+                <ImageView android:id="@+id/widget_icon2" style="@style/WidgetIcon" android:src="@drawable/glyph_parking" />
+                <TextView android:id="@+id/widget_name2" style="@style/WidgetName" android:text="停车" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_cell3" style="@style/WidgetCell">
+                <ImageView android:id="@+id/widget_icon3" style="@style/WidgetIcon" android:src="@drawable/glyph_ticket" />
+                <TextView android:id="@+id/widget_name3" style="@style/WidgetName" android:text="娱乐" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_cell4" style="@style/WidgetCell">
+                <ImageView android:id="@+id/widget_icon4" style="@style/WidgetIcon" android:src="@drawable/glyph_bolt" />
+                <TextView android:id="@+id/widget_name4" style="@style/WidgetName" android:text="充电" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout style="@style/WidgetRow" android:id="@+id/widget_more" android:visibility="gone">
+            <LinearLayout android:id="@+id/widget_cell5" style="@style/WidgetCell">
+                <ImageView android:id="@+id/widget_icon5" style="@style/WidgetIcon" android:src="@drawable/glyph_bolt" />
+                <TextView android:id="@+id/widget_name5" style="@style/WidgetName" android:text="充电" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_cell6" style="@style/WidgetCell">
+                <ImageView android:id="@+id/widget_icon6" style="@style/WidgetIcon" android:src="@drawable/glyph_car" />
+                <TextView android:id="@+id/widget_name6" style="@style/WidgetName" android:text="打车" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_cell7" style="@style/WidgetCell">
+                <ImageView android:id="@+id/widget_icon7" style="@style/WidgetIcon" android:src="@drawable/glyph_spray" />
+                <TextView android:id="@+id/widget_name7" style="@style/WidgetName" android:text="日用品" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@id/widget_add" style="@style/WidgetCell"
+        android:contentDescription="@string/widget_open">
+        <ImageView android:layout_width="48dp" android:layout_height="48dp"
+            android:background="@drawable/widget_circle" android:padding="8dp"
+            android:src="@drawable/glyph_plus" android:tint="@color/paper" android:importantForAccessibility="no" />
+        <TextView android:id="@+id/widget_add_title" style="@style/WidgetName"
+            android:layout_marginTop="6dp" android:visibility="gone" android:text="@string/widget_quick" />
+    </LinearLayout>
+</LinearLayout>

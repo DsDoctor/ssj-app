@@ -1,725 +1,326 @@
 import SwiftUI
 
-enum EntryType: String, CaseIterable, Identifiable, Codable {
-    case expense
-    case income
-
-    var id: String { rawValue }
-
-    var title: String {
+private enum Sheet: Identifiable {
+    case search, categories, period, create, edit(Transaction)
+    var id: String {
         switch self {
-        case .expense: "支出"
-        case .income: "收入"
+        case .search: "search"
+        case .categories: "categories"
+        case .period: "period"
+        case .create: "create"
+        case .edit(let item): item.id.uuidString
         }
-    }
-}
-
-struct LedgerEntry: Identifiable, Codable, Equatable {
-    var id: UUID
-    var typeRaw: String
-    var amount: Double
-    var primaryCategoryId: String
-    var primaryCategoryName: String
-    var secondaryCategoryId: String
-    var secondaryCategoryName: String
-    var date: Date
-    var note: String
-    var createdAt: Date
-    var updatedAt: Date
-
-    init(
-        id: UUID = UUID(),
-        type: EntryType,
-        amount: Double,
-        primaryCategoryId: String,
-        primaryCategoryName: String,
-        secondaryCategoryId: String,
-        secondaryCategoryName: String,
-        date: Date,
-        note: String = ""
-    ) {
-        self.id = id
-        self.typeRaw = type.rawValue
-        self.amount = amount
-        self.primaryCategoryId = primaryCategoryId
-        self.primaryCategoryName = primaryCategoryName
-        self.secondaryCategoryId = secondaryCategoryId
-        self.secondaryCategoryName = secondaryCategoryName
-        self.date = date
-        self.note = note
-        self.createdAt = Date()
-        self.updatedAt = Date()
-    }
-
-    var type: EntryType {
-        EntryType(rawValue: typeRaw) ?? .expense
-    }
-}
-
-struct Category: Identifiable, Codable, Equatable {
-    var id: String
-    var name: String
-    var typeRaw: String
-    var level: Int
-    var parentId: String?
-    var iconName: String
-    var colorName: String
-    var sortOrder: Int
-
-    init(
-        id: String,
-        name: String,
-        type: EntryType,
-        level: Int,
-        parentId: String? = nil,
-        iconName: String,
-        colorName: String,
-        sortOrder: Int
-    ) {
-        self.id = id
-        self.name = name
-        self.typeRaw = type.rawValue
-        self.level = level
-        self.parentId = parentId
-        self.iconName = iconName
-        self.colorName = colorName
-        self.sortOrder = sortOrder
-    }
-
-    var type: EntryType {
-        EntryType(rawValue: typeRaw) ?? .expense
-    }
-}
-
-final class AppStore: ObservableObject {
-    @Published var entries: [LedgerEntry] = [] {
-        didSet { saveEntries() }
-    }
-
-    let categories: [Category] = DefaultCategories.all
-
-    private let entriesKey = "ssj.entries.v1"
-
-    init() {
-        loadEntries()
-    }
-
-    func addEntry(_ entry: LedgerEntry) {
-        entries.insert(entry, at: 0)
-    }
-
-    func deleteEntries(at offsets: IndexSet) {
-        entries.remove(atOffsets: offsets)
-    }
-
-    func deleteEntry(_ entry: LedgerEntry) {
-        entries.removeAll { $0.id == entry.id }
-    }
-
-    private func loadEntries() {
-        guard let data = UserDefaults.standard.data(forKey: entriesKey) else { return }
-        entries = (try? JSONDecoder().decode([LedgerEntry].self, from: data)) ?? []
-    }
-
-    private func saveEntries() {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        UserDefaults.standard.set(data, forKey: entriesKey)
     }
 }
 
 struct ContentView: View {
-    @StateObject private var store = AppStore()
-    @State private var selectedTab = 0
+    @Environment(LedgerStore.self) private var store
+    @AppStorage("ledger.concealed") private var hidden = false
+    @State private var book = Book.personal
+    @State private var month = JournalDate.key(Date()) / 100
+    @State private var report = false
+    @State private var year = false
+    @State private var sheet: Sheet?
+    @State private var savedMessage: String?
+    @State private var notice: String?
+    @State private var filter = LedgerFilter()
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            BillsHomeView {
-                selectedTab = 1
+        VStack(spacing: 0) {
+            header
+            if let readError = store.readError {
+                ContentUnavailableView("无法读取账本", systemImage: "lock", description: Text(readError))
+            } else {
+                main
+                footer
             }
-                .tabItem {
-                    Label("账单", systemImage: "list.bullet.rectangle")
-                }
-                .tag(0)
-
-            EntryEditorView()
-                .tabItem {
-                    Label("记账", systemImage: "plus.circle.fill")
-                }
-                .tag(1)
-
-            ReportsView()
-                .tabItem {
-                    Label("报告", systemImage: "chart.bar.xaxis")
-                }
-                .tag(2)
         }
-        .tint(.ssjGreen)
-        .environmentObject(store)
+        .frame(maxWidth: 680)
+        .frame(maxWidth: .infinity)
+        .background(Color.ivory.ignoresSafeArea())
+        .overlay(alignment: .bottom) {
+            if let notice {
+                Label(notice, systemImage: "checkmark.circle")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Color.ivory)
+                    .padding(.horizontal, 17).padding(.vertical, 10)
+                    .background(Color.palace, in: Capsule())
+                    .padding(.bottom, 82)
+                    .transition(.opacity.combined(with: .offset(y: 6)))
+                    .allowsHitTesting(false)
+                    .task(id: notice) {
+                        try? await Task.sleep(for: .seconds(1.2))
+                        if !Task.isCancelled { self.notice = nil }
+                    }
+            }
+        }
+        .ledgerChange(notice)
+        .sheet(item: $sheet, onDismiss: {
+            notice = savedMessage
+            savedMessage = nil
+        }) { destination in
+            switch destination {
+            case .period:
+                PeriodSelector(month: $month, annual: report && year)
+                    .presentationDetents([.height(335)]).ledgerSheet()
+            case .categories:
+                CategoryManager(book: book).ledgerSheet()
+            case .search:
+                SearchSheet(book: book, month: month, hidden: hidden, filter: $filter).ledgerSheet()
+            case .create:
+                EntryEditor(book: book) { saved in
+                    if let saved {
+                        savedMessage = "已记账"
+                        month = saved.day / 100
+                        report = false
+                        filter = LedgerFilter()
+                    }
+                }.ledgerSheet()
+            case .edit(let entry):
+                EntryEditor(book: book, original: entry) { saved in
+                    savedMessage = saved == nil ? "流水已删除" : "流水已更新"
+                    if let saved { month = saved.day / 100 }
+                }.ledgerSheet()
+            }
+        }
+        .onChange(of: store.journal.categories) { filter.clearDeletedCategories(in: store.journal) }
     }
-}
 
-struct BillsHomeView: View {
-    @EnvironmentObject private var store: AppStore
-    let onAddEntry: () -> Void
-
-    private var currentMonthEntries: [LedgerEntry] {
-        store.entries.filter { Calendar.current.isDate($0.date, equalTo: Date(), toGranularity: .month) }
-    }
-
-    private var recentEntries: [LedgerEntry] {
-        Array(store.entries.prefix(10))
-    }
-
-    var body: some View {
-        NavigationStack {
-            ZStack(alignment: .bottom) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        MonthSummaryCard(entries: currentMonthEntries)
-
-                        SectionHeader(title: "最近账单", subtitle: "2026年5月")
-
-                        if recentEntries.isEmpty {
-                            EmptyStateView()
+    private var header: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(Book.allCases) { candidate in
+                    Button {
+                        guard book != candidate else { return }
+                        book = candidate
+                        filter = LedgerFilter()
+                        month = JournalDate.key(Date()) / 100
+                    } label: {
+                        if candidate == book {
+                            Label(candidate.rawValue, systemImage: "checkmark")
                         } else {
-                            VStack(spacing: 0) {
-                                ForEach(recentEntries) { entry in
-                                    EntryRow(entry: entry)
-                                        .contextMenu {
-                                            Button(role: .destructive) {
-                                                store.deleteEntry(entry)
-                                            } label: {
-                                                Label("删除", systemImage: "trash")
-                                            }
-                                        }
-
-                                    if entry.id != recentEntries.last?.id {
-                                        Divider()
-                                            .padding(.leading, 52)
-                                    }
-                                }
-                            }
-                            .background(.background)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                    .padding(16)
-                    .padding(.bottom, 84)
-                }
-
-                Button(action: onAddEntry) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 60, height: 60)
-                        .background(Color.ssjGreen)
-                        .clipShape(Circle())
-                        .shadow(color: Color.ssjGreen.opacity(0.28), radius: 14, x: 0, y: 8)
-                }
-                .accessibilityLabel("记一笔")
-                .padding(.bottom, 20)
-            }
-            .background(Color.ssjBackground)
-            .navigationTitle("SSJ")
-        }
-    }
-}
-
-struct EntryEditorView: View {
-    @EnvironmentObject private var store: AppStore
-
-    @State private var type: EntryType = .expense
-    @State private var amountText = ""
-    @State private var selectedPrimaryId = ""
-    @State private var selectedSecondaryId = ""
-    @State private var date = Date()
-    @State private var note = ""
-    @State private var showingSaved = false
-
-    private var primaryCategories: [Category] {
-        store.categories.filter { $0.type == type && $0.level == 1 }
-    }
-
-    private var secondaryCategories: [Category] {
-        store.categories.filter { $0.type == type && $0.level == 2 && $0.parentId == selectedPrimaryId }
-    }
-
-    private var canSave: Bool {
-        normalizedAmount != nil && selectedPrimary != nil && selectedSecondary != nil
-    }
-
-    private var normalizedAmount: Double? {
-        let text = amountText.replacingOccurrences(of: ",", with: ".")
-        guard let value = Double(text), value > 0 else { return nil }
-        return value
-    }
-
-    private var selectedPrimary: Category? {
-        primaryCategories.first { $0.id == selectedPrimaryId }
-    }
-
-    private var selectedSecondary: Category? {
-        secondaryCategories.first { $0.id == selectedSecondaryId }
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Picker("类型", selection: $type) {
-                        ForEach(EntryType.allCases) { type in
-                            Text(type.title).tag(type)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: type) { _, _ in
-                        selectDefaults()
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("金额")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("¥")
-                                .font(.title2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-
-                            TextField("0.00", text: $amountText)
-                                .keyboardType(.decimalPad)
-                                .font(.system(size: 44, weight: .semibold, design: .rounded))
-                        }
-                        .padding(16)
-                        .background(.background)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-
-                    CategoryPickerSection(
-                        title: "一级分类",
-                        categories: primaryCategories,
-                        selection: $selectedPrimaryId
-                    )
-                    .onChange(of: selectedPrimaryId) { _, _ in
-                        selectedSecondaryId = secondaryCategories.first?.id ?? ""
-                    }
-
-                    CategoryPickerSection(
-                        title: "二级分类",
-                        categories: secondaryCategories,
-                        selection: $selectedSecondaryId,
-                        compact: true
-                    )
-
-                    VStack(spacing: 0) {
-                        DatePicker("日期", selection: $date, displayedComponents: .date)
-                            .padding(.vertical, 12)
-
-                        Divider()
-
-                        TextField("备注，可选", text: $note)
-                            .padding(.vertical, 14)
-                    }
-                    .padding(.horizontal, 14)
-                    .background(.background)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                    Button {
-                        saveEntry()
-                    } label: {
-                        Text("保存")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(type == .expense ? Color.ssjCoral : Color.ssjGreen)
-                    .disabled(!canSave)
-                }
-                .padding(16)
-            }
-            .background(Color.ssjBackground)
-            .navigationTitle("记一笔")
-            .task {
-                selectDefaults()
-            }
-            .alert("已保存", isPresented: $showingSaved) {
-                Button("好") {}
-            }
-        }
-    }
-
-    private func selectDefaults() {
-        if selectedPrimary == nil {
-            selectedPrimaryId = primaryCategories.first?.id ?? ""
-        }
-
-        if selectedSecondary == nil {
-            selectedSecondaryId = secondaryCategories.first?.id ?? ""
-        }
-    }
-
-    private func saveEntry() {
-        guard let amount = normalizedAmount,
-              let primary = selectedPrimary,
-              let secondary = selectedSecondary else {
-            return
-        }
-
-        let entry = LedgerEntry(
-            type: type,
-            amount: amount,
-            primaryCategoryId: primary.id,
-            primaryCategoryName: primary.name,
-            secondaryCategoryId: secondary.id,
-            secondaryCategoryName: secondary.name,
-            date: date,
-            note: note.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-
-        store.addEntry(entry)
-        amountText = ""
-        note = ""
-        date = Date()
-        showingSaved = true
-    }
-}
-
-struct ReportsView: View {
-    @EnvironmentObject private var store: AppStore
-
-    private var monthEntries: [LedgerEntry] {
-        store.entries.filter { Calendar.current.isDate($0.date, equalTo: Date(), toGranularity: .month) }
-    }
-
-    private var expenseEntries: [LedgerEntry] {
-        monthEntries.filter { $0.type == .expense }
-    }
-
-    private var primaryExpenseGroups: [(name: String, total: Double, children: [(name: String, total: Double)])] {
-        let grouped = Dictionary(grouping: expenseEntries, by: \.primaryCategoryName)
-
-        return grouped.map { primaryName, entries in
-            let secondaries = Dictionary(grouping: entries, by: \.secondaryCategoryName)
-                .map { name, entries in
-                    (name: name, total: entries.reduce(0) { $0 + $1.amount })
-                }
-                .sorted { $0.total > $1.total }
-
-            return (
-                name: primaryName,
-                total: entries.reduce(0) { $0 + $1.amount },
-                children: secondaries
-            )
-        }
-        .sorted { $0.total > $1.total }
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    MonthSummaryCard(entries: monthEntries)
-
-                    SectionHeader(title: "分类排行", subtitle: "月度")
-
-                    if primaryExpenseGroups.isEmpty {
-                        EmptyStateView(message: "记几笔账后，这里会显示分类报告。")
-                    } else {
-                        VStack(spacing: 14) {
-                            ForEach(primaryExpenseGroups, id: \.name) { group in
-                                CategoryReportRow(
-                                    name: group.name,
-                                    total: group.total,
-                                    maxTotal: primaryExpenseGroups.first?.total ?? group.total,
-                                    children: group.children
-                                )
-                            }
+                            Text(candidate.rawValue)
                         }
                     }
                 }
-                .padding(16)
+                Divider()
+                Button("分类管理", systemImage: "square.grid.2x2") { sheet = .categories }
+                Button("选择时间", systemImage: "calendar") { sheet = .period }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "wallet.bifold").font(.system(size: 22))
+                    Text(book.rawValue).font(.heading(22)).contentTransition(.opacity).ledgerChange(book)
+                    Image(systemName: "chevron.down").font(.system(size: 13, weight: .bold))
+                }.frame(minHeight: 44)
             }
-            .background(Color.ssjBackground)
-            .navigationTitle("报告")
-        }
-    }
-}
-
-struct MonthSummaryCard: View {
-    let entries: [LedgerEntry]
-
-    private var expense: Double {
-        entries.filter { $0.type == .expense }.reduce(0) { $0 + $1.amount }
-    }
-
-    private var income: Double {
-        entries.filter { $0.type == .income }.reduce(0) { $0 + $1.amount }
-    }
-
-    private var balance: Double {
-        income - expense
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("本月结余")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-
-                    Text(balance.currencyText)
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                }
-
-                Spacer()
-            }
-
-            HStack(spacing: 12) {
-                SummaryPill(title: "本月支出", value: expense.currencyText, tint: .ssjCoral)
-                SummaryPill(title: "本月收入", value: income.currencyText, tint: .ssjGreen)
-            }
-        }
-        .padding(18)
-        .background(.background)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-struct SummaryPill: View {
-    let title: String
-    let value: String
-    let tint: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.headline)
-                .foregroundStyle(tint)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(tint.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-struct EntryRow: View {
-    let entry: LedgerEntry
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: entry.type == .expense ? "arrow.up.right" : "arrow.down.left")
-                .font(.headline)
-                .foregroundStyle(entry.type == .expense ? Color.ssjCoral : Color.ssjGreen)
-                .frame(width: 40, height: 40)
-                .background((entry.type == .expense ? Color.ssjCoral : Color.ssjGreen).opacity(0.1))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("\(entry.primaryCategoryName) · \(entry.secondaryCategoryName)")
-                    .font(.subheadline.weight(.semibold))
-
-                Text(entry.note.isEmpty ? entry.date.shortDateText : "\(entry.note) · \(entry.date.shortDateText)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-
+            .disabled(store.readError != nil)
             Spacer()
-
-            Text((entry.type == .expense ? "-" : "+") + entry.amount.currencyText)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(entry.type == .expense ? Color.primary : Color.ssjGreen)
-        }
-        .padding(12)
-    }
-}
-
-struct CategoryPickerSection: View {
-    let title: String
-    let categories: [Category]
-    @Binding var selection: String
-    var compact = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 82 : 92), spacing: 10)], spacing: 10) {
-                ForEach(categories) { category in
-                    Button {
-                        selection = category.id
-                    } label: {
-                        VStack(spacing: compact ? 4 : 8) {
-                            if !compact {
-                                Image(systemName: category.iconName)
-                                    .font(.headline)
-                            }
-
-                            Text(category.name)
-                                .font(.subheadline.weight(selection == category.id ? .semibold : .regular))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, compact ? 9 : 12)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(selection == category.id ? .white : .primary)
-                    .background(selection == category.id ? Color.ssjGreen : Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            if store.readError == nil {
+                if report {
+                    Picker("统计范围", selection: $year) {
+                        Text("月度").tag(false)
+                        Text("年度").tag(true)
+                    }.pickerStyle(.segmented).frame(width: 126)
+                } else {
+                    Button { sheet = .search } label: {
+                        Image(systemName: "magnifyingglass").font(.system(size: 22, weight: .medium))
+                            .frame(width: 44, height: 44)
+                    }.buttonStyle(LedgerPress()).accessibilityLabel("搜索与筛选")
                 }
             }
         }
-    }
-}
-
-struct CategoryReportRow: View {
-    let name: String
-    let total: Double
-    let maxTotal: Double
-    let children: [(name: String, total: Double)]
-
-    private var ratio: Double {
-        guard maxTotal > 0 else { return 0 }
-        return total / maxTotal
+        .ledgerChange(report)
+        .foregroundStyle(Color.palace)
+        .padding(.leading, 21).padding(.trailing, 13).frame(minHeight: 54)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(name)
-                    .font(.headline)
-                Spacer()
-                Text(total.currencyText)
-                    .font(.headline)
-            }
-
-            GeometryReader { proxy in
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color.ssjCoral.opacity(0.15))
-                    .overlay(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.ssjCoral)
-                            .frame(width: proxy.size.width * ratio)
+    private var main: some View {
+        let annual = report && year
+        let entries = store.journal.entries(in: book, month: month, year: annual)
+        let index = store.journal.categoryIndex
+        let visible = report ? entries : entries.filter { filter.matches($0, categories: index) }
+        return ScrollView {
+            VStack(spacing: 14) {
+                BalanceCard(title: annual ? "\(month / 100)年" : JournalDate.title(month),
+                            entries: entries, compact: report, hidden: $hidden) {
+                    sheet = .period
+                } shift: { step in
+                    let target = JournalDate.move(month, by: annual ? step * 12 : step)
+                    if (1...9999).contains(target / 100) { month = target }
+                }
+                if report {
+                    Statistics(book: book, month: month, annual: year, entries: entries, hidden: hidden)
+                } else {
+                    if filter != LedgerFilter() {
+                        HStack {
+                            Button("筛选结果 · \(visible.count) 笔", systemImage: "line.3.horizontal.decrease.circle") { sheet = .search }
+                            Spacer()
+                            Button("清除筛选") { filter = LedgerFilter() }
+                        }.font(.subheadline).padding(.horizontal, 20)
                     }
-            }
-            .frame(height: 8)
-
-            VStack(spacing: 8) {
-                ForEach(children, id: \.name) { child in
-                    HStack {
-                        Text(child.name)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(child.total.currencyText)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
+                    EntryList(entries: visible, hidden: hidden,
+                              empty: filter == LedgerFilter() ? "本月还没有流水，点下方「记一笔」开始。" : "没有符合条件的流水。") {
+                        sheet = .edit($0)
                     }
                 }
-            }
+            }.padding(.bottom, 6)
+            .ledgerChange(filter)
         }
-        .padding(14)
-        .background(.background)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .ledgerSwap("\(book.id)-\(month)-\(report)-\(year)", offset: report ? 20 : -20)
+        .clipped()
     }
-}
 
-struct SectionHeader: View {
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(.headline)
+    private var footer: some View {
+        HStack {
+            page("流水", icon: "receipt.fill", selected: !report) { report = false }
             Spacer()
-            Text(subtitle)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            Button { sheet = .create } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "plus").font(.system(size: 20, weight: .semibold)).foregroundStyle(Color.gold)
+                    Text("记一笔").font(.system(.body, weight: .semibold)).foregroundStyle(Color.ivory)
+                }.frame(maxWidth: 153, minHeight: 50)
+                    .background(Color.palace, in: Capsule())
+            }.buttonStyle(LedgerPress(scale: 0.95))
+            Spacer()
+            page("统计", icon: "chart.bar.xaxis", selected: report) { report = true }
         }
+        .padding(.horizontal, 35).padding(.top, 11).padding(.bottom, 3)
+        .overlay(alignment: .top) { Color(hex: 0xE8D8BF).frame(height: 0.6) }
+    }
+
+    private func page(_ text: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 21, weight: .semibold))
+                Text(text).font(.system(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(selected ? Color.palace : Color(hex: 0x60686A))
+            .frame(minWidth: 49, minHeight: 48)
+        }
+        .buttonStyle(LedgerPress(scale: 0.93))
+        .ledgerChange(selected)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }
 
-struct EmptyStateView: View {
-    var message = "还没有账单，先去记一笔。"
+private struct PeriodSelector: View {
+    @Binding var month: Int
+    let annual: Bool
+    @Environment(LedgerStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var year: Int
+    @State private var number: Int
+
+    init(month: Binding<Int>, annual: Bool) {
+        self._month = month
+        self.annual = annual
+        _year = State(initialValue: month.wrappedValue / 100)
+        _number = State(initialValue: month.wrappedValue % 100)
+    }
 
     var body: some View {
-        Text(message)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 32)
-            .background(.background)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+        let current = JournalDate.key(Date())
+        let bounds = store.journal.entries.map { $0.day / 10000 } + [current / 10000, month / 100]
+        VStack {
+            HStack {
+                Button(annual ? "今年" : "本月") { month = current / 100; dismiss() }
+                Spacer()
+                Text(annual ? "选择年份" : "选择月份").font(.headline)
+                Spacer()
+                Button("确定") { month = year * 100 + number; dismiss() }.bold()
+            }.padding(.horizontal, 20)
+            HStack {
+                Picker("年份", selection: $year) {
+                    ForEach(min(1900, bounds.min() ?? 1900)...max(2100, bounds.max() ?? 2100), id: \.self) {
+                        Text("\(String($0))年").tag($0)
+                    }
+                }
+                if !annual {
+                    Picker("月份", selection: $number) {
+                        ForEach(1...12, id: \.self) { Text("\($0)月").tag($0) }
+                    }
+                }
+            }.pickerStyle(.wheel)
+        }.presentationBackground(Color.ivory)
     }
 }
 
-enum DefaultCategories {
-    static let all: [Category] = {
-        var categories: [Category] = []
-        var order = 0
+private struct SearchSheet: View {
+    let book: Book
+    let month: Int
+    let hidden: Bool
+    @Binding var filter: LedgerFilter
+    @Environment(\.dismiss) private var dismiss
+    @Environment(LedgerStore.self) private var store
+    @State private var editing: Transaction?
 
-        func addPrimary(_ id: String, _ name: String, _ type: EntryType, _ icon: String, _ color: String, _ children: [String]) {
-            categories.append(Category(id: id, name: name, type: type, level: 1, iconName: icon, colorName: color, sortOrder: order))
-            order += 1
+    var body: some View {
+        let entries = store.journal.entries(in: book, month: month)
+        let categories = store.journal.categories.filter {
+            $0.parentID == nil && $0.book == book && (filter.flow == nil || $0.flow == filter.flow)
+        }
+        let index = store.journal.categoryIndex
+        let matches = entries.filter { filter.matches($0, categories: index) }
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("搜索本月备注或分类", text: $filter.keyword).card(padding: 13)
+                Picker("方向", selection: $filter.flow) {
+                    Text("全部").tag(Flow?.none)
+                    ForEach(Flow.allCases) { Text($0.title).tag(Optional($0)) }
+                }.pickerStyle(.segmented).onChange(of: filter.flow) {
+                    filter.category = nil
+                    filter.subcategory = .any
+                }
+                HStack {
+                    Menu {
+                        Button("全部分类") { filter.category = nil }
+                        ForEach(categories) { item in
+                            Button(item.flow.title + " · " + item.name) { filter.category = item.id }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(filter.category.flatMap { index[$0]?.name } ?? "全部分类").lineLimit(1)
+                            Image(systemName: "chevron.down").font(.caption)
+                        }
+                    }.onChange(of: filter.category) { filter.subcategory = .any }
+                    if book == .personal, let parent = filter.category.flatMap({ index[$0] }) {
+                        subcategoryPicker(parent, index: index)
+                    }
+                    Spacer()
+                    Text("\(matches.count) 笔").font(.subheadline).foregroundStyle(Color.tile)
+                }.padding(.vertical, 6)
+                ScrollView {
+                    EntryList(entries: matches, hidden: hidden, empty: "本月没有匹配的流水。") { editing = $0 }
+                }.scrollDismissesKeyboard(.interactively)
+            }
+            .ledgerChange(filter)
+            .padding(.horizontal, 12).background(Color.ivory)
+            .navigationTitle(book.rawValue + " · 搜索").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("重置") { filter = LedgerFilter() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+            .sheet(item: $editing) { entry in EntryEditor(book: book, original: entry).ledgerSheet() }
+        }
+    }
 
-            for child in children {
-                let childId = "\(id).\(child)"
-                categories.append(Category(id: childId, name: child, type: type, level: 2, parentId: id, iconName: icon, colorName: color, sortOrder: order))
-                order += 1
+    private func subcategoryPicker(_ parent: Category, index: [String: Category]) -> some View {
+        let items = store.journal.categories(in: book, for: parent.flow, parent: parent.id)
+        let title: String
+        switch filter.subcategory {
+        case .any: title = "全部二级"
+        case .exact(let id): title = id.flatMap { index[$0]?.name } ?? Category.unspecified
+        }
+        return Menu {
+            Button("全部二级") { filter.subcategory = .any }
+            Button(Category.unspecified) { filter.subcategory = .exact(nil) }
+            ForEach(items) { item in
+                Button(item.name) { filter.subcategory = .exact(item.id) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption)
             }
         }
-
-        addPrimary("expense.food", "餐饮", .expense, "fork.knife", "coral", ["正餐", "甜点饮料", "食品购物", "外卖", "聚餐"])
-        addPrimary("expense.transport", "交通", .expense, "car", "blue", ["公共交通", "打车", "加油", "停车", "火车机票"])
-        addPrimary("expense.shopping", "购物", .expense, "bag", "amber", ["日用品", "服饰鞋包", "数码电器", "家居用品", "其他购物"])
-        addPrimary("expense.home", "住房", .expense, "house", "green", ["房租", "房贷", "物业", "水电燃气", "维修"])
-        addPrimary("expense.fun", "娱乐", .expense, "ticket", "blue", ["电影演出", "游戏", "旅行", "运动健身", "订阅会员"])
-        addPrimary("expense.health", "医疗", .expense, "cross.case", "coral", ["药品", "门诊", "体检", "保险", "护理"])
-        addPrimary("expense.study", "学习", .expense, "book", "amber", ["书籍", "课程", "考试", "文具", "知识付费"])
-        addPrimary("expense.gift", "人情", .expense, "gift", "green", ["礼物", "红包", "请客", "家庭支出", "捐赠"])
-        addPrimary("expense.other", "其他", .expense, "ellipsis.circle", "blue", ["手续费", "罚款", "未知支出", "其他"])
-
-        addPrimary("income.salary", "工资", .income, "banknote", "green", ["基本工资", "绩效奖金", "补贴", "加班费"])
-        addPrimary("income.bonus", "奖金", .income, "star", "amber", ["年终奖", "项目奖金", "节日奖金", "其他奖金"])
-        addPrimary("income.side", "副业", .income, "briefcase", "blue", ["咨询", "兼职", "内容收入", "服务收入"])
-        addPrimary("income.invest", "投资", .income, "chart.line.uptrend.xyaxis", "green", ["股票基金", "利息", "分红", "理财收益"])
-        addPrimary("income.reimburse", "报销", .income, "doc.text", "blue", ["公司报销", "差旅报销", "医保报销", "退款"])
-        addPrimary("income.other", "其他", .income, "plus.circle", "amber", ["红包", "礼金", "二手出售", "其他收入"])
-
-        return categories
-    }()
-}
-
-extension Double {
-    var currencyText: String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.currencySymbol = "¥"
-        formatter.maximumFractionDigits = truncatingRemainder(dividingBy: 1) == 0 ? 0 : 2
-        return formatter.string(from: NSNumber(value: self)) ?? "¥0"
     }
-}
-
-extension Date {
-    var shortDateText: String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "M月d日"
-        return formatter.string(from: self)
-    }
-}
-
-extension Color {
-    static let ssjBackground = Color(red: 0.965, green: 0.976, blue: 0.972)
-    static let ssjGreen = Color(red: 0.05, green: 0.58, blue: 0.38)
-    static let ssjCoral = Color(red: 0.93, green: 0.32, blue: 0.27)
 }

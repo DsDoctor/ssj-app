@@ -1,0 +1,36 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_add"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_teal" android:clipToOutline="true"
+    android:foreground="@drawable/widget_press" android:contentDescription="@string/widget_open">
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/widget_cover" android:scaleType="fitXY"
+        android:importantForAccessibility="no" />
+    <LinearLayout android:orientation="vertical" android:weightSum="1"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:paddingStart="24dp" android:paddingEnd="10dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="0.43" android:gravity="center_vertical" android:orientation="horizontal">
+            <ImageView android:layout_width="28dp" android:layout_height="28dp"
+                android:src="@drawable/glyph_wallet" android:tint="@color/paper"
+                android:importantForAccessibility="no" />
+            <TextView style="@style/WidgetName" android:layout_marginTop="0dp"
+                android:layout_marginStart="7dp" android:paddingEnd="6dp" android:gravity="start"
+                android:fontFamily="sans-serif" android:letterSpacing="0.06"
+                android:text="@string/widget_book" android:textColor="#C5DDD4" />
+        </LinearLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="0.14" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="0.43"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <ImageView android:layout_width="0dp" android:layout_weight="2.5"
+                android:layout_height="28dp" android:src="@drawable/widget_wordmark"
+                android:importantForAccessibility="no" />
+            <ImageView android:layout_width="0dp" android:layout_weight="1"
+                android:layout_marginStart="10dp" android:layout_height="34dp"
+                android:src="@drawable/glyph_plus" android:tint="#E9BC74"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

@@ -1,0 +1,19 @@
+[Unit]
+Description=Home ledger incremental sync
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/ledger-sync
+ExecStart=/usr/bin/python3 -B -s delta_server.py serve
+Environment=PYTHONPATH=%h/.local/share/ledger-sync/lib
+Environment=PSYCOPG_IMPL=python
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=default.target
