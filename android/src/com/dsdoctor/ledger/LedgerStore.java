@@ -13,7 +13,7 @@ import org.json.JSONObject;
 /** One private ledger row. The local notification inbox is never part of its snapshot. */
 final class LedgerStore extends SQLiteOpenHelper {
     LedgerStore(Context context) {
-        super(context, "ledger.db", null, 3, db -> {
+        super(context, "ledger.db", null, 4, db -> {
             // The system default handler deletes corrupted databases. Preserve the original.
             throw new SQLiteDatabaseCorruptException("账本数据库损坏");
         });
@@ -35,21 +35,24 @@ final class LedgerStore extends SQLiteOpenHelper {
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (newVersion != 3 || (oldVersion != 1 && oldVersion != 2)) throw new IllegalStateException("账本版本不兼容");
+        if (newVersion != 4 || oldVersion < 1 || oldVersion > 3) throw new IllegalStateException("账本版本不兼容");
         // SQLiteOpenHelper wraps the whole upgrade in a transaction. No existing
         // ledger, credential or payment row is rewritten during migration.
         if (oldVersion == 1) {
             DeltaQueue.create(db);
             DeltaQueue.record(db, "", load(db), null);
         } else {
-            DeltaQueue.addQueueTimes(db);
+            if (oldVersion == 2) DeltaQueue.addQueueTimes(db);
+            db.execSQL("ALTER TABLE delta_books ADD COLUMN rebase_at INTEGER");
+            try { DeltaQueue.markLegacy(db, load(db)); }
+            catch (JSONException e) { throw new IllegalStateException("无法核对旧版变更", e); }
         }
     }
 
     static final class State {
         final long revision, synced, pendingSince;
         final String server, gateway, certificate, token;
-        final boolean rejected, ready;
+        final boolean rejected, ready, needsRebase;
         private final boolean restore, pending;
         State(Cursor c) {
             revision = c.getLong(0);
@@ -59,10 +62,12 @@ final class LedgerStore extends SQLiteOpenHelper {
             certificate = c.getString(4);
             token = c.getString(5);
             restore = c.getInt(6) != 0;
-            pending = !c.isNull(7);
-            pendingSince = pending ? c.getLong(7) : 0;
+            needsRebase = !c.isNull(10);
+            pending = !c.isNull(7) || needsRebase;
+            long queued = c.isNull(7) ? 0 : c.getLong(7);
+            pendingSince = needsRebase && (queued == 0 || c.getLong(10) < queued) ? c.getLong(10) : queued;
             rejected = c.getInt(8) != 0;
-            ready = c.getInt(9) != 0;
+            ready = needsRebase || c.getInt(9) != 0;
         }
         boolean paired() { return !token.isEmpty(); }
         boolean needsRestore() { return restore; }
@@ -74,7 +79,7 @@ final class LedgerStore extends SQLiteOpenHelper {
             "SELECT l.revision,(SELECT MAX(synced) FROM delta_books),p.server,p.gateway,p.certificate,p.token," +
             "p.restore_heads IS NOT NULL,(SELECT MIN(queued_at) FROM delta_changes),EXISTS(SELECT 1 FROM delta_books WHERE rejected=1) " +
             ",EXISTS(SELECT 1 FROM delta_books b WHERE rejected=0 AND EXISTS " +
-            "(SELECT 1 FROM delta_changes d WHERE d.book=b.book)) " +
+            "(SELECT 1 FROM delta_changes d WHERE d.book=b.book)),(SELECT MIN(rebase_at) FROM delta_books) " +
             "FROM ledger l JOIN delta_peer p USING(id) WHERE l.id=1", null)) {
             if (!c.moveToFirst()) throw new IllegalStateException("账本不可用");
             return new State(c);
@@ -348,6 +353,18 @@ final class LedgerStore extends SQLiteOpenHelper {
 
     synchronized boolean rejected(String book) {
         return DeltaQueue.rejected(getReadableDatabase(), book);
+    }
+
+    synchronized boolean reconcile(JSONObject response) throws JSONException {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (!DeltaQueue.reconcile(db, load(db), response)) return false;
+            db.setTransactionSuccessful();
+            return true;
+        } finally {
+            db.endTransaction();
+        }
     }
 
     synchronized String nextBatch(String book) throws JSONException {

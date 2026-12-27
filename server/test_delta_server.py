@@ -25,8 +25,8 @@ EMPTY = {"p": None, "c": None}
 ROWS = [{"id": "out", "name": "餐饮", "kind": "out"},
         {"id": "in", "name": "工资", "kind": "in"}]
 BATCH = json.dumps({"book": "p", "previous": None, "categories": ROWS,
-                    "entries": [], "refunds": [], "delete": {
-                        "categories": [], "entries": [], "refunds": []}},
+                    "entries": [], "delete": {
+                        "categories": [], "entries": []}},
                    ensure_ascii=False, indent=2).encode()
 ACK = {"book": "p", "batch": hashlib.sha256(BATCH).hexdigest(), "syncedAt": 12345}
 
@@ -48,7 +48,7 @@ class DeltaServerTests(unittest.TestCase):
         self.db.heads.return_value = EMPTY
         self.db.apply.return_value = ACK
         self.db.restore.return_value = {"heads": EMPTY, "syncedAt": 0, "books": [
-            {"book": b, "categories": [], "entries": [], "refunds": []} for b in EMPTY]}
+            {"book": b, "categories": [], "entries": []} for b in EMPTY]}
         # A second Store represents a separate invocation of the code/revoke CLI.
         self.cli = app.Store(self.home, self.db)
         service = app.Store(self.home, self.db)

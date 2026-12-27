@@ -42,17 +42,16 @@ function restoreFixture() {
     {id:'cat',kind:'out',name:'宠物'},
     {id:'old',kind:'out',name:'自选食物',parent:'p-out-bowl-chopsticks'})
   const entry={id:'bill',kind:'out',date:'2026-12-31',category:'p-out-bowl-chopsticks',
-    subcategory:'old',cents:3570,note:'晚饭🍲',created:1000,updated:2000,channel:'alipay'}
-  const refund={id:'back',entry:'bill',date:'2027-01-02',cents:570,created:3000,channel:'alipay'}
+    subcategory:'old',cents:3000,note:'晚饭🍲',created:1000,updated:2000}
   const company={id:'work',kind:'in',date:'2026-12-31',category:'c-in-briefcase',
     cents:7000,note:'',created:900,updated:900}
   return {heads:{p:'a'.repeat(64),c:'b'.repeat(64)},syncedAt:5000,books:[
-    {book:'p',categories:personal,entries:[entry],refunds:[refund]},
-    {book:'c',categories:categories('c'),entries:[company],refunds:[]}
+    {book:'p',categories:personal,entries:[entry]},
+    {book:'c',categories:categories('c'),entries:[company]}
   ]}
 }
 
-test('增量服务换机恢复两本账，重建本地样式，保留自建分类、跨月退款和删除结果', () => {
+test('增量服务换机恢复两本账，重建本地样式，保留自建分类、实际支出和删除结果', () => {
   const response=restoreFixture()
   response.books.reverse()
   const before=JSON.stringify(response)
@@ -71,8 +70,9 @@ test('增量服务换机恢复两本账，重建本地样式，保留自建分�
   const rows=L.list(db,'p','2026-12')
   assert.equal(rows.length,1)
   assert.equal(rows[0].note,'晚饭🍲')
-  assert.equal(rows[0].channel,'alipay')
-  assert.deepEqual(rows[0].refunds,[{id:'back',date:'2027-01-02',cents:570,created:3000,channel:'alipay'}])
+  assert.ok(!('channel' in rows[0]))
+  assert.ok(!('refunds' in rows[0]))
+  assert.equal(rows[0].cents,3000)
   assert.equal(L.sum(rows).expense,3000)
   assert.deepEqual(L.list(db,'p','2027'),[])
   assert.equal(L.sum(L.list(db,'c','2026')).income,7000)
@@ -101,7 +101,7 @@ test('首次同步只完成一本时，仅为空且从未同步的另一本补�
     const response=restoreFixture()
     response.heads[book]=null
     const other=response.books.find(b=>b.book===book)
-    other.categories=[];other.entries=[];other.refunds=[]
+    other.categories=[];other.entries=[]
     const db=L.restoreDelta(response)
     assert.ok(L.validate(db))
     assert.deepEqual(db.categories.filter(c=>c.book===book),L.initial().categories.filter(c=>c.book===book))
@@ -119,13 +119,21 @@ test('换机恢复遇到缺失账本、错误批次、非法分类、跨账引�
     r=>{r.books[0].categories.push(r.books[0].categories[0])},
     r=>{r.books[0].categories[0].historical=true}, r=>{r.books[0].categories[0].pinned=true}, r=>{r.books[0].categories[0].parent='cat-food'},
     r=>{r.books[0].entries[0].book='c'}, r=>{r.books[0].entries[0].category='c-out-dots'},
-    r=>{r.books[0].entries[0].channel='cash'}, r=>{r.books[0].entries[0].refunds=[]},
-    r=>{r.books[0].refunds[0].entry='work'}, r=>{r.books[0].refunds[0].cents=4000},
-    r=>{r.books[0].refunds[0].id='work'}, r=>{r.books[1].entries[0].note=null}
+    r=>{r.books[0].entries[0].channel='wechat'}, r=>{r.books[0].entries[0].refunds=[]},
+    r=>{r.books[0].entries[0].cents=0}, r=>{r.books[0].entries[0].id='work'},
+    r=>{r.books[1].entries[0].note=null}
   ]) {
     const response=restoreFixture()
     damage(response)
     assert.throws(()=>L.restoreDelta(response),/校验失败/)
+  }
+})
+
+test('换机拒绝含退款表的旧版服务，避免将原价当作实际支出', () => {
+  for(const rows of [[],[{id:'back',entry:'bill',date:'2027-01-02',cents:570,created:3000}]]) {
+    const response=restoreFixture()
+    response.books[0].refunds=rows
+    assert.throws(()=>L.restoreDelta(response),/升级家庭同步服务/)
   }
 })
 
@@ -172,15 +180,23 @@ test('流水与统计使用相同口径，一级改名后仍能查历史', () =>
   assert.deepEqual(L.sum(list()),L.sum(L.list(db,'p','2026')))
 })
 
-test('个人账流水可按支付宝渠道搜索，原有统计不变', () => {
-  const db=demo(), first=db.entries[0]
-  const before=L.sum(db.entries)
-  first.channel='alipay'
-  const restored=L.upgrade(JSON.parse(JSON.stringify(db)))
+test('旧手机只清理流水的渠道时保留备注、金额、分类、ID 和日期，重复打开不再写入', () => {
+  const db=demo()
+  db.entries[2].note='微信里的订单'
+  const old=JSON.parse(JSON.stringify(db))
+  old.entries[0].channel='alipay'
+  const before=JSON.stringify(old)
+  assert.ok(L.validateLegacy(old))
+  assert.equal(L.validate(old),false)
+  const restored=L.upgrade(old)
   assert.ok(L.validate(restored))
-  assert.deepEqual(L.list(restored,'p','2026-12',{query:'支付宝'}),[first])
-  assert.equal(L.list(restored,'p','2026-12',{query:'支付宝',kind:'in'}).length,0)
-  assert.deepEqual(L.sum(restored.entries),before)
+  assert.equal(JSON.stringify(old),before)
+  assert.deepEqual(restored,db)
+  assert.equal(restored.categories,old.categories)
+  assert.equal(L.upgrade(restored),restored)
+  assert.deepEqual(L.list(restored,'p','2026-12',{query:'支付宝'}),[])
+  assert.deepEqual(L.list(restored,'p','2026-12',{query:'微信'}),[db.entries[2]])
+  assert.deepEqual(L.sum(restored.entries),L.sum(old.entries))
 })
 
 test('同额同日两笔按 ID 区分，改日期、删除和公司账都互不影响', () => {
@@ -231,16 +247,12 @@ function addLegacyReimbursement(db) {
     {...group,id:group.id+'-refund',parent:group.id,name:'退款'})
 }
 
-test('部分退款按原单月份冲减支出，保留原价和实际退款日，跨年不产生收入', () => {
+test('部分退款只更新原支出的金额和修改时间，不记录退款、渠道或新增收入', () => {
   const db=demo(), lunch=db.entries[0], before=JSON.stringify(db)
-  const item={...refund('r1',1250,'2027-01-01'),channel:'wechat'}
-  const next=L.addRefund(lunch,{...item,text:'不应写入账本',paymentId:'local'})
+  const now=Date.UTC(2027,0,1)
+  const next=L.applyRefund({...lunch,channel:'wechat'},1250,now)
   assert.equal(JSON.stringify(db),before)
-  assert.deepEqual(next,{...lunch,refunds:[item]})
-  assert.equal(L.refunded(lunch),0)
-  assert.equal(L.net(lunch),3250)
-  assert.equal(L.refunded(next),1250)
-  assert.equal(L.net(next),2000)
+  assert.deepEqual(next,{...lunch,cents:2000,updated:now})
   db.entries[0]=next
   const restored=L.upgrade(JSON.parse(JSON.stringify(db)))
   assert.ok(L.validate(restored))
@@ -249,90 +261,125 @@ test('部分退款按原单月份冲减支出，保留原价和实际退款日�
     assert.deepEqual(L.sum(rows),{income:1100000,expense:76770,balance:1023230})
     assert.equal(new Map(L.ranking(rows,'out')).get(food),22300)
     assert.equal(new Map(L.ranking(rows,'out',true)).get(lunch.subcategory),2000)
-    assert.deepEqual(L.list(restored,'p',period,{query:'退款'}),[next])
-    assert.deepEqual(L.list(restored,'p',period,{query:'微信'}),[next])
+    assert.deepEqual(L.list(restored,'p',period,{query:'退款'}),[])
+    assert.deepEqual(L.list(restored,'p',period,{query:'微信'}),[])
+    assert.deepEqual(L.list(restored,'p',period,{query:'20'}),[next])
+    assert.deepEqual(L.list(restored,'p',period,{query:'32.50'}),[])
   }
   assert.deepEqual(L.list(restored,'p','2027-01'),[])
 })
 
-test('同额多次退款按编号独立撤销，全退仍可查流水且不占排行', () => {
-  const db=demo(), parking={...db.entries[1],channel:'wechat'}
-  const first=refund('first',400), second=refund('second',400)
-  const partial=L.addRefund(parking,first)
-  const full=L.addRefund(partial,second)
-  assert.equal(L.net(partial),400)
-  assert.equal(L.refunded(full),800)
-  assert.equal(L.net(full),0)
-  assert.deepEqual(L.sum([full]),{income:0,expense:0,balance:0})
-  for (const children of [true,false]) assert.deepEqual(L.ranking([full],'out',children),[])
-  db.entries=[full]
+test('多次退款从当下金额扣除，全退删除原单，不保留零元流水', () => {
+  const db=demo(), parking=db.entries[1]
+  const partial=L.applyRefund(parking,400)
+  assert.equal(parking.cents,800)
+  assert.equal(partial.cents,400)
+  assert.equal(partial.id,parking.id)
+  assert.ok(Number.isSafeInteger(partial.updated))
+  assert.throws(()=>L.applyRefund(partial,401),/超过/)
+  const full=L.applyRefund(partial,400)
+  assert.equal(full,null)
+  assert.equal(L.applyRefund(parking,800),null)
+  assert.equal(L.applyRefund({...parking,cents:1},1),null)
+  assert.equal(L.applyRefund({...parking,cents:9999999999999},9999999999998).cents,1)
+  db.entries=[full].filter(Boolean)
   assert.ok(L.validate(db))
-  for (const query of ['微信','微信支付','退款','停车']) {
-    assert.deepEqual(L.list(db,'p','2026-12',{query}),[full])
-    assert.deepEqual(L.list(db,'p','2026-12',{query,kind:'in'}),[])
-  }
-  const undone=L.removeRefund(full,first.id)
-  assert.deepEqual(undone.refunds,[second])
-  assert.deepEqual(full.refunds,[first,second])
-  assert.equal(L.net(undone),400)
-  assert.deepEqual(L.removeRefund(undone,second.id),parking)
-  assert.throws(()=>L.removeRefund(undone,first.id),/找不到/)
-  assert.throws(()=>L.addRefund(full,refund('over',1)),/超过/)
+  assert.deepEqual(L.list(db,'p','2026-12',{query:'停车'}),[])
+  assert.deepEqual(L.sum(db.entries),{income:0,expense:0,balance:0})
+  assert.deepEqual(L.ranking(db.entries,'out'),[])
 })
 
-test('拒绝金额超限、日期倒置、无效渠道、重复或损坏的退款，编辑原单后仍校验', () => {
+test('拒绝非正整数分、超出当前支出的退款及无效原单或修改时间', () => {
+  const original=demo().entries[0]
+  for(const bad of [undefined,null,{},[],true,'1',0,-1,1.5,NaN,Infinity,1e13,Number.MAX_SAFE_INTEGER+1]) {
+    assert.throws(()=>L.applyRefund(original,bad),/退款金额/)
+    assert.throws(()=>L.applyRefund({...original,cents:bad},1),/原支出/)
+  }
+  for(const bad of [null,-1,1.5,'1',Infinity,Number.MAX_SAFE_INTEGER+1])
+    assert.throws(()=>L.applyRefund(original,1,bad),/修改时间/)
+  assert.throws(()=>L.applyRefund(original,3251),/超过/)
+  assert.throws(()=>L.applyRefund({...original,refunds:[refund('old',200)]},100),/原支出/)
+})
+
+test('1.19 和 1.20 只迁移一次，多笔部分退款合并、全退删除，原单时间和未退款流水不变', () => {
+  for(const withChannel of [false,true]) {
+    const db=demo(), [lunch,parking,drink]=db.entries
+    const expected=[{...lunch,cents:2000},...db.entries.slice(2)]
+    const first=refund('r1',250)
+    if(withChannel) first.channel='wechat'
+    db.entries[0]={...lunch,refunds:[first,refund('r2',1000,'2027-01-01')]}
+    db.entries[1]={...parking,refunds:[refund('r3',100),refund('r4',700)]}
+    db.entries[2]={...drink,refunds:[]}
+    if(withChannel) db.entries[0].channel='alipay'
+    const raw=JSON.stringify(db)
+    assert.ok(L.validateLegacy(db))
+    assert.equal(L.validate(db),false)
+    const next=L.upgrade(db)
+    assert.equal(JSON.stringify(db),raw)
+    assert.ok(L.validate(next))
+    assert.equal(next.categories,db.categories)
+    assert.deepEqual(next.entries,expected)
+    assert.equal(L.upgrade(next),next)
+    assert.deepEqual(L.upgrade(JSON.parse(JSON.stringify(next))),next)
+    assert.equal(L.sum(L.list(next,'p','2026')).expense,78020-1250-800)
+    assert.deepEqual(L.list(next,'p','2027'),[])
+  }
+})
+
+test('旧账本先整体验证，拒绝重复、金额越界、日期倒置或损坏的旧退款，即使原单已全退', () => {
   const db=demo(), original=db.entries[0], good=refund('r1',500)
+  const reject=()=>{
+    assert.equal(L.validateLegacy(db),false)
+    assert.equal(L.validate(db),false)
+    assert.throws(()=>L.upgrade(db),/旧账本校验失败/)
+  }
   for (const bad of [
     null,{}, ...[{id:''},{id:'<script>'},{id:original.id},{id:12},{id:'x'.repeat(81)},
       {date:'2026-12-17'},{date:'2026-13-01'},{date:42},{created:undefined},{created:-1},
       {created:1.1},{created:Infinity},{cents:0},{cents:-1},{cents:1.5},{cents:'1'},
-      {cents:3251},{cents:Number.MAX_SAFE_INTEGER+1},{channel:'other'},{channel:null}]
+      {cents:3251},{cents:Number.MAX_SAFE_INTEGER+1}]
       .map(fields=>({...good,...fields}))
   ]) {
-    assert.throws(()=>L.addRefund(original,bad),/退款/)
     db.entries[0]={...original,refunds:[bad]}
-    assert.equal(L.validate(db),false)
+    reject()
   }
   for (const invalid of [null,{},'invalid',[good,good],[good,refund('r2',2751)]]) {
     db.entries[0]={...original,refunds:invalid}
-    assert.equal(L.validate(db),false)
-    assert.throws(()=>L.addRefund(db.entries[0],refund('new',1)),/退款/)
+    reject()
   }
-  const partially=L.addRefund(original,good)
-  assert.throws(()=>L.addRefund(partially,good),/已记录/)
-  assert.throws(()=>L.addRefund(partially,refund('r2',2751)),/超过/)
-  for (const change of [{date:'2026-12-19'},{cents:499}]) {
-    db.entries[0]={...partially,...change}
-    assert.equal(L.validate(db),false)
-  }
-  db.entries[0]=partially
-  db.entries[1]=L.addRefund(db.entries[1],good)
-  assert.equal(L.validate(db),false)
+  db.entries[0]={...original,category:'missing',refunds:[refund('r1',3250)]}
+  reject()
+  db.entries[0]={...original,refunds:[refund('sample1',3250)]}
+  reject()
+  db.entries[0]={...original,refunds:[good]}
+  db.entries[1]={...db.entries[1],refunds:[good]}
+  reject()
+  assert.equal(L.validate({...demo(),refunds:[]}),false)
 })
 
-test('只有个人支出可以退款，历史报销收入保留，转移分类保留退款', () => {
-  const db=demo(), original=db.entries[0], item={...refund('r1',450),channel:'alipay'}
+test('只有个人支出可以退款，历史报销收入保留，转移分类保留调整后金额', () => {
+  const db=demo(), original=db.entries[0]
   delete db.catalogRevision
   addLegacyReimbursement(db)
   const oldIncome={...db.entries[3],category:'p-in-receipt-refund',subcategory:'p-in-receipt-refund-refund'}
   const company={...original,book:'c',category:'c-out-shopping-cart',subcategory:''}
   for (const row of [oldIncome,company]) {
     assert.ok(L.validate({...db,entries:[row]}))
-    assert.throws(()=>L.addRefund(row,item),/个人账/)
-    assert.equal(L.validate({...db,entries:[{...row,refunds:[item]}]}),false)
+    assert.throws(()=>L.applyRefund(row,450),/个人账/)
+    assert.equal(L.validateLegacy({...db,entries:[{...row,refunds:[refund('r1',450)]}]}),false)
   }
   const migrated=L.upgrade({...db,entries:[oldIncome]})
   assert.ok(L.validate(migrated))
   assert.deepEqual(migrated.entries,[oldIncome])
   assert.deepEqual(L.sum(migrated.entries),{income:oldIncome.cents,expense:0,balance:oldIncome.cents})
-  db.entries=[L.addRefund(original,item)]
+  db.entries=[L.applyRefund(original,450)]
   const second=L.removeCategory(db,original.subcategory,drink)
   const first=L.removeCategory(second,food,'p-out-car')
   for (const snapshot of [db,second,first]) {
     assert.ok(L.validate(snapshot))
-    assert.deepEqual(snapshot.entries[0].refunds,[item])
+    assert.equal(snapshot.entries[0].cents,2800)
     assert.equal(L.sum(snapshot.entries).expense,2800)
-    assert.deepEqual(L.list(snapshot,'p','2026-12',{query:'支付宝'}),snapshot.entries)
+    assert.deepEqual(L.list(snapshot,'p','2026-12',{query:'退款'}),[])
   }
   assert.deepEqual(L.ranking(second.entries,'out',true),[[drink,2800]])
   assert.deepEqual(L.ranking(first.entries,'out'),[['p-out-car',2800]])
@@ -712,7 +759,7 @@ test('1.12 的原厂充电组转入交通，已有流水、定制子项或没有
   function byID(a,b) {return a.id.localeCompare(b.id)}
 })
 
-test('预设更新只做一次，保留同名自建、手动精简的餐饮和已退款的旧支出', () => {
+test('预设更新只做一次，保留同名自建、手动精简的餐饮和部分退款后的旧支出', () => {
   const db=demo()
   delete db.catalogRevision
   const catalog=c=>db.categories.find(x=>x.id===c)
@@ -722,12 +769,12 @@ test('预设更新只做一次，保留同名自建、手动精简的餐饮和�
   db.categories.push({...catalog(food),id:food+'-delivery',parent:food,icon:'moped',name:'外卖'})
   db.categories.push({...catalog(food),id:food+'-gathering',parent:food,icon:'users-group',name:'聚餐'})
   const e={...db.entries[0],subcategory:food+'-delivery'}
-  db.entries[0]=L.addRefund(e,refund('full',e.cents))
+  db.entries[0]={...e,refunds:[refund('partial',100)]}
   const frozen=JSON.stringify(db)
   const next=L.upgrade(db)
   assert.equal(JSON.stringify(db),frozen)
   assert.ok(L.validate(next))
-  assert.deepEqual(next.entries,db.entries)
+  assert.deepEqual(next.entries,[{...e,cents:e.cents-100},...db.entries.slice(1)])
   assert.deepEqual(next.categories.filter(c=>c.parent===food).map(c=>c.name),['正餐','饮品','零食','食材','外卖'])
   assert.deepEqual(next.categories.filter(c=>c.name==='高速通行').map(c=>c.id),['custom'])
   const deleted=L.removeCategory(next,'custom')
@@ -747,7 +794,7 @@ test('按用途搜索分类，改名后不再套用旧别名，流水搜索不�
   assert.equal(L.matchesPicker(snack,'甜食'),true)
 })
 
-test('旧版混合二级分类只迁移有明确用途的流水，无法判断的保留一级，金额和退款不变', () => {
+test('旧版混合二级分类只迁移有明确用途的流水，无法判断的保留一级，实际支出不变', () => {
   for(const revision of [undefined,1,2,3]) {
     const db=demo()
     db.catalogRevision=revision
@@ -767,7 +814,7 @@ test('旧版混合二级分类只迁移有明确用途的流水，无法判断�
     ]
     db.entries=cases.map(([index,note],i)=>({...db.entries[0],id:'row'+i,note,
       category:old[index].parent,subcategory:old[index].id}))
-    db.entries[0]=L.addRefund(db.entries[0],refund('r',50))
+    db.entries[0]=L.applyRefund(db.entries[0],50)
     const original=JSON.stringify(db)
     assert.ok(L.validate(db))
     const next=L.upgrade(db)
@@ -831,11 +878,12 @@ test('1.17 升级时住宿和景点跟随旅行，跨年退款冲减原年，日
   db.categories.find(c=>c.id===hotel).pinned=true
   db.entries=[hotel,sights,'p-out-home-rent','p-out-car-intercity',food+'-meal'].map((id,i)=>({
     ...demo().entries[0],id:'trip'+i,category:db.categories.find(c=>c.id===id).parent,subcategory:id,
-    date:i===1?'2026-01-01':'2026-12-31',note:'旅途',channel:'alipay',cents:1000*(i+1)
+    date:i===1?'2026-01-01':'2026-12-31',note:'旅途',cents:1000*(i+1)
   }))
-  db.entries[0]=L.addRefund(db.entries[0],refund('after',250,'2027-01-01'))
+  const hotelEntry=db.entries[0]
+  db.entries[0]={...hotelEntry,refunds:[refund('after',250,'2027-01-01')]}
   const raw=JSON.stringify(db)
-  assert.ok(L.validate(db))
+  assert.ok(L.validateLegacy(db))
   const next=L.upgrade(db)
   assert.ok(L.validate(next))
   assert.equal(JSON.stringify(db),raw)
@@ -843,13 +891,13 @@ test('1.17 升级时住宿和景点跟随旅行，跨年退款冲减原年，日
   assert.deepEqual(next.categories.filter(c=>c.parent===trip).map(c=>c.name),
     ['酒店民宿','交通','餐饮','景点门票','购物','跟团游'])
   assert.equal(next.categories.find(c=>c.id===hotel).pinned,true)
-  assert.deepEqual(next.entries,db.entries.map((e,i)=>i<2?{...e,category:trip}:e))
+  assert.deepEqual(next.entries,[{...hotelEntry,category:trip,cents:750},{...db.entries[1],category:trip},...db.entries.slice(2)])
   const travelRows=period=>L.list(next,'p',period,{category:trip})
   assert.deepEqual(L.ranking(travelRows('2026'),'out',true),[[sights,2000],[hotel,750]])
   assert.deepEqual(L.ranking(travelRows('2026'),'out'),[[trip,2750]])
   assert.equal(L.sum(travelRows('2026-12')).expense,750)
   assert.equal(travelRows('2027').length,0)
-  assert.deepEqual(L.sum(next.entries),L.sum(db.entries))
+  assert.deepEqual(L.sum(next.entries),{income:0,expense:14750,balance:-14750})
   assert.deepEqual(L.list(next,'p','2026',{query:'旅游'}),travelRows('2026'))
   assert.deepEqual(next.categories.filter(c=>L.matchesPicker(c,'旅行餐饮')).map(c=>c.parent),[trip])
 })

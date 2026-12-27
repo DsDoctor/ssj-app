@@ -244,7 +244,7 @@ public final class AlipayListener extends NotificationListenerService {
         Notification.Builder builder = new Notification.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.glyph_wallet).setColor(app.getColor(R.color.teal))
             .setContentTitle(label + (refund ? "退款" : "支出") + "　¥" + BigDecimal.valueOf(cents, 2).toPlainString())
-            .setContentText(refund ? "选择原支出，核对后登记退款" : "选择分类，确认后记入个人账")
+            .setContentText(refund ? "选择原支出，确认后扣减金额" : "选择分类，确认后记入个人账")
             .setVisibility(Notification.VISIBILITY_SECRET).setOnlyAlertOnce(true)
             .setWhen(time).setShowWhen(true).setTimeoutAfter(24 * 60 * 60 * 1000L)
             .setContentIntent(open(app, id, "review")).setAutoCancel(true);

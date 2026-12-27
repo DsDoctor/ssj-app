@@ -325,6 +325,11 @@ final class LedgerSync {
         if (state.needsRestore()) throw new Problem("请先恢复服务器账本");
         if (!state.pending()) return;
         PinnedServer server = connect(state);
+        if (state.needsRebase) {
+            JSONObject baseline = checked(server.request("GET", state.token, null));
+            if (!store.reconcile(baseline))
+                throw new Problem("两端同步进度不一致，已保留本机变更");
+        }
         String rejected = null;
         for (String book : new String[]{"p", "c"}) {
             if (store.rejected(book)) continue;

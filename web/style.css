@@ -90,7 +90,6 @@ nav .add{height:50px;width:44%;background:var(--palace);border-radius:32px;flex-
 .search-scopes,.amount-range{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .search-scopes{margin-bottom:10px}
 .amount-range .row-field{margin:0}
-.amount-hint{width:100%;font-size:12px}
 .inline{gap:4px 12px;flex-wrap:wrap}
 .inline button{overflow-wrap:anywhere}
 .subtle{min-height:38px;font-size:14px;color:var(--palace);font-weight:500}
@@ -216,7 +215,7 @@ dialog[data-modal="picker"] .field{height:43px}
 .delete-category{color:#98483c;margin-right:-10px}
 .targets{background:white;padding:0 14px;max-height:35vh;overflow-y:auto;border-radius:14px;margin:0 0 17px}
 .transfer{display:flex;justify-content:space-between;width:100%;min-height:48px;overflow-wrap:anywhere;text-align:left}
-.confirm button:disabled{opacity:.42;cursor:default}
+.confirm button:disabled,[data-act="saveRefund"]:disabled{opacity:.42;cursor:default}
 .dock{padding:7px 12px 10px;background:var(--paper);border-top:1px solid #eadecc}
 .pad{display:grid;gap:6px;grid-template-columns:repeat(4,1fr);grid-auto-rows:clamp(45px,6.6vh,60px);margin-bottom:9px}
 .key{font-size:24px;font-weight:550;background:white;border-radius:10px;color:var(--palace)}
@@ -273,13 +272,12 @@ dialog::backdrop{background:rgba(5,30,31,.34)}
 .payment-row+.payment-row{border-top:1px solid var(--rule)}
 .refund-link{display:flex;width:100%;justify-content:start;gap:10px;min-height:46px;color:var(--palace);font-size:15px;padding:4px 14px;background:#e2eeea;border-radius:13px;margin-top:10px}
 .refund-link i:last-child,.pay-info h3 small{margin-left:auto}
-.refunded,.log-state{display:inline-block;color:var(--palace);font:500 12px/1.6 Inter,system-ui,sans-serif;border-radius:6px;padding:1px 6px;background:#e3eeeb}
-.refunded{margin-left:7px;vertical-align:1px}
+.log-state{display:inline-block;color:var(--palace);font:500 12px/1.6 Inter,system-ui,sans-serif;border-radius:6px;padding:1px 6px;background:#e3eeeb}
 .log-state.unknown,.log-state.ignored{color:var(--slate);background:#f0f2ef}
 .log-state.pending{color:#835316;background:#fdf1d9}
 .log-list,.refund-summary,.refund-fields{background:white;padding:0 16px;border-radius:17px}
 .log-item{padding-block:15px}
-.log-item+.log-item,.refund-record+.refund-record,.refund-fields .field+.field{border-top:1px solid var(--rule)}
+.log-item+.log-item,.refund-preview{border-top:1px solid var(--rule)}
 .log-item p{margin:6px 0 9px;font-size:14px}
 .log-item strong{max-width:52%;text-align:right}
 .log-reason{color:#8b5215;font-size:14px;margin-bottom:8px}
@@ -310,19 +308,27 @@ dialog::backdrop{background:rgba(5,30,31,.34)}
 .payment-row strong{max-width:45%;text-align:right}
 .refund-option{padding-block:12px}
 .refund-option span b,.refund-option span small{overflow-wrap:anywhere;white-space:normal}
-.refund-option strong small{text-align:right}
 .refund-summary{padding-block:16px;color:white;background:var(--palace);overflow-wrap:anywhere}
 .refund-summary small{display:block;color:#cee3db;margin:4px 0 16px}
 .refund-summary .split{color:var(--gold);font-size:15px;flex-wrap:wrap;gap:5px}
+.refund-preview{min-height:52px;color:var(--palace);gap:8px}
+.refund-preview strong{max-width:61%;text-align:right}
 .refund-fields{margin-top:12px}
 .refund-fields .field{padding:0;height:57px;border-radius:0}
 .refund-fields input{text-align:right;color:var(--palace)}
 #refund-value,#review-value{font-weight:600;font-size:21px}
 #review-value::placeholder{font-size:15px;font-weight:400}
 .refund-fields .subtle{min-width:44px}
-.refund-record{display:flex;align-items:center;gap:10px;min-height:52px;font-size:14px;color:var(--slate)}
-.refund-record b{margin-left:auto;max-width:45%;color:var(--palace);text-align:right}
-.refund-record button{flex:none}
+@media(max-height:480px) {
+  dialog[data-modal="refund"]{max-height:97%;padding-bottom:10px}
+  [data-modal="refund"] .sheet-top{min-height:48px}
+  .refund-summary{padding-block:10px}
+  .refund-summary small{margin:2px 0 6px}
+  [data-modal="refund"] .refund-fields{margin-top:8px}
+  [data-modal="refund"] .field{height:48px}
+  .refund-preview{min-height:42px}
+  [data-modal="refund"] .fine{margin-block:6px}
+}
 .pay-info{padding-block:17px}
 .pay-info h3{font-size:18px}
 .pay-info p{font-size:15px;margin:12px 0 16px}

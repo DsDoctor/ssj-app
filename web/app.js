@@ -22,7 +22,7 @@
   const sync = () => native ? JSON.parse(native.syncStatus()) : {}
   let db, book='p', period=month(), tab='home', concealed=false, query='', filter='', kind='', annual=false, rankKind='out'
   let inbox={items:[]}, logFilter='all', refund, refundQuery='', refundLimit=pageSize
-  const channelName=channel=>channel==='wechat'?'微信':channel==='alipay'?'支付宝':''
+  const sourceApp=source=>source==='wechat'?'微信':source==='alipay'?'支付宝':''
   let draft, original, categoryDraft, categoryKind, modal='', drill=null, scrollBeforeEdit=0, scrollBeforeDrill=0, timer
   let categoryParent='', subFilter, scrollBeforeChild=0
   let searchPeriod='', searchAmounts={}
@@ -38,7 +38,7 @@
     timer=setTimeout(()=>notice.classList.remove('show'),2600)
   }
   window.validateLedger = raw => {
-    try { return L.validate(JSON.parse(raw)) } catch { return false }
+    try { return L.validateLegacy(JSON.parse(raw)) } catch { return false }
   }
   function read() {
     try {
@@ -48,7 +48,7 @@
       const source=raw==='' ? null : JSON.parse(raw)
       db = source ? L.upgrade(source) : L.initial()
       if(!L.validate(db)) throw new Error('incompatible')
-      if(source && source.categories!==db.categories && !save({})) throw new Error('migration')
+      if(source && (source.categories!==db.categories || source.entries!==db.entries) && !save({})) throw new Error('migration')
       return true
     } catch {
       window.onWidgetEntry=null
@@ -100,11 +100,9 @@
   }
   function row(e) {
     const c=cat(e.category), child=e.subcategory && cat(e.subcategory)
-    const originalAmount=tab==='search' && L.refunded(e) ? '原额 '+amount(e.cents) : ''
-    const subtitle=[child?.name,originalAmount,e.note!==child?.name && e.note,channelName(e.channel)].filter(Boolean).join(' · ')
-    return btn('edit:'+e.id,badge(c)+'<span class="row-copy"><b>'+esc(c.name)+
-      (L.refunded(e)?'<em class="refunded">'+(L.net(e)?'已退 '+amount(L.refunded(e)):'已全退')+'</em>':'')+'</b>'+
-      (subtitle?'<small>'+esc(subtitle)+'</small>':'')+'</span><strong class="cash '+e.kind+'">'+amount(e.kind==='in'?e.cents:-L.net(e),true)+'</strong>','entry')
+    const subtitle=[child?.name,e.note!==child?.name && e.note].filter(Boolean).join(' · ')
+    return btn('edit:'+e.id,badge(c)+'<span class="row-copy"><b>'+esc(c.name)+'</b>'+
+      (subtitle?'<small>'+esc(subtitle)+'</small>':'')+'</span><strong class="cash '+e.kind+'">'+amount(e.kind==='in'?e.cents:-e.cents,true)+'</strong>','entry')
   }
   function empty(message,action=false) {
     return '<div class="empty">'+icon('receipt',39)+'<b>'+message+'</b>'+(action?'<span>点下方「记一笔」记录收支</span>':'')+'</div>'
@@ -112,7 +110,7 @@
   function entries(rows,action=false) {
     let last='', html=''
     const net=new Map()
-    if(action) for(const row of rows) net.set(row.date,(net.get(row.date)||0)+(row.kind==='out'?-L.net(row):row.cents))
+    if(action) for(const row of rows) net.set(row.date,(net.get(row.date)||0)+(row.kind==='out'?-row.cents:row.cents))
     for(const e of rows.slice(0,rowLimit)) {
       if(e.date!==last) { html+=groupTitle(e.date,net.get(e.date)); last=e.date }
       html+=row(e)
@@ -157,9 +155,7 @@
   function searchResults() {
     const rows=L.list(db,book,searchPeriod,{query,category:filter,subcategory:subFilter,kind,...searchAmounts})
     const t=L.sum(rows)
-    const hint=L.searchCents(query) || searchAmounts.minCents!==undefined || searchAmounts.maxCents!==undefined
-      ? '<small class="amount-hint">按原金额匹配，支出已扣除退款</small>' : ''
-    return '<div class="result-count"><span>'+rows.length+' 笔</span><span>收入 '+amount(t.income)+'　支出 '+amount(t.expense)+'</span>'+hint+'</div>'+entries(rows)
+    return '<div class="result-count"><span>'+rows.length+' 笔</span><span>收入 '+amount(t.income)+'　支出 '+amount(t.expense)+'</span></div>'+entries(rows)
   }
   function amountLabel() {
     const {minCents:min,maxCents:max}=searchAmounts
@@ -173,10 +169,10 @@
     const field=(id,label,value,key)=>'<label class="row-field">'+label+
       '<input id="'+id+'" inputmode="decimal" enterkeyhint="'+key+'" placeholder="不限" value="'+
       (value===undefined?'':L.decimal(value))+'"></label>'
-    show('amountFilter','原金额范围（元）','<div class="amount-range">'+
+    show('amountFilter','金额范围（元）','<div class="amount-range">'+
       field('min-amount','最低金额',searchAmounts.minCents,'next')+
       field('max-amount','最高金额',searchAmounts.maxCents,'done')+'</div>'+
-      '<p class="fine">可只填一项，包含上下限。退款前的原金额用于筛选。</p>'+
+      '<p class="fine">可只填一项，包含上下限。</p>'+
       '<div class="confirm">'+btn('clearAmounts','清除范围','secondary')+btn('applyAmounts','确定','primary')+'</div>')
     $('#min-amount').focus()
   }
@@ -189,7 +185,7 @@
     const date=searchPeriod===''?'全部时间':searchPeriod.length===4?searchPeriod+'全年':
       searchPeriod===month()?'本月':title(searchPeriod)
     return menuHeader('搜索流水')+'<div class="controls"><label class="field">'+icon('search')+
-      '<input id="query" maxlength="128" placeholder="搜索金额、分类、备注或渠道" type="search" value="'+esc(query)+'"></label>'+
+      '<input id="query" maxlength="128" placeholder="搜索金额、分类或备注" type="search" value="'+esc(query)+'"></label>'+
       switcher({'':'全部',...L.kinds},kind,'kind')+
       '<div class="inline">'+btn('period',date+icon('chevron-down',16),'subtle',date+'，按月、全年或全部时间筛选')+
       btn('filter',(filter?esc(cat(filter).name):'全部分类')+icon('chevron-down',16),'subtle')+
@@ -241,8 +237,7 @@
         !parent && groups.has(row.id)?row.id:'')).join('')+'</div>'
     const missing=!data.hasPrior || !data.hasCurrent ?
       periodName(!data.hasPrior?data.previous:data.period)+'没有'+kind+'记录，按 0 元显示。' : ''
-    const caption=(annual?'按自然年':'按自然月')+'汇总已记'+kind+'，单位为元。'+
-      (rankKind==='out'?'退款冲减原消费期。':'')+missing
+    const caption=(annual?'按自然年':'按自然月')+'汇总已记'+kind+'，单位为元。'+missing
     show(parent?'compareChild':'compare',(parent?cat(parent).name+' · ':'')+kind+'对比',
       table+'<p class="fine">'+caption+'</p>')
     const cells=sheet.querySelectorAll('.compare-row .cash')
@@ -257,7 +252,7 @@
   function rankList(rows,kind,parent=null) {
     const rank=L.ranking(rows,kind,!!parent), total=rank.reduce((a,x)=>a+x[1],0)
     const counts=new Map()
-    for(const e of rows) if(e.kind===kind && L.net(e)) {
+    for(const e of rows) if(e.kind===kind) {
       const id=parent?e.subcategory||'':e.category
       counts.set(id,(counts.get(id)||0)+1)
     }
@@ -276,13 +271,12 @@
     } else if(!parent && !concealed) {
       chart=compareLink()
     }
-    const allReturned=kind==='out' && !total && rows.some(e=>e.kind===kind)
     return chart+(rank.map(([id,value],i)=>{
       const c=id?cat(id):parent, percent=value/total*100
       return btn((parent?'drillChild:':'drill:')+id,(parent?'':badge(c))+'<span class="rank-data"><span class="split"><b>'+esc(id?c.name:'未细分')+
         ' <small>'+counts.get(id)+' 笔'+(concealed?'':' · '+percent.toFixed(1)+'%')+'</small></b><strong class="cash">'+amount(value)+'</strong></span>'+
         (concealed?'':'<progress style="--series:'+palette[i%palette.length]+'" max="100" value="'+percent+'"></progress>')+'</span>'+icon('chevron-right',16),parent?'rank sub-rank':'rank')
-    }).join('')||empty(allReturned?'本期支出已全部退款':'暂无'+L.kinds[kind]+'记录'))
+    }).join('')||empty('暂无'+L.kinds[kind]+'记录'))
   }
   function stats() {
     const prefix=statsPeriod()
@@ -301,8 +295,7 @@
     const t=L.sum(rows)
     const total=parent ? L.kinds[parent.kind]+' <strong class="cash">'+amount(parent.kind==='in'?t.income:t.expense)+'</strong>' :
       '收入 '+amount(t.income)+'　支出 '+amount(t.expense)
-    const full=rows.filter(e=>!L.net(e)).length
-    const tally=full ? (parent?'实付 ':'收支 ')+(rows.length-full)+' 笔 · 全退 '+full+' 笔' : rows.length+' 笔'
+    const tally=rows.length+' 笔'
     const count='<div class="result-count"><span>'+tally+'</span><span>'+total+'</span></div>'
     const breakdown=parent && book==='p' && sub===undefined && rows.some(e=>e.subcategory)
     const header=breakdown ? '<section class="panel ranking">'+count+rankList(rows,parent.kind,parent)+'</section>' : ''
@@ -318,7 +311,7 @@
     const e=byID(id)
     const initial=preset?{kind:preset.kind,category:preset.parent||preset.id,subcategory:preset.parent?preset.id:''}:null
     draft=e?{...e,input:L.decimal(e.cents)}:{book,...(initial||{kind:'out',...firstChoice('out')}),date:today(),input:'',note:''}
-    if(payment) Object.assign(draft,{paymentId:payment.id,channel:payment.channel,date:L.day(new Date(payment.time)),
+    if(payment) Object.assign(draft,{paymentId:payment.id,date:L.day(new Date(payment.time)),
       input:L.decimal(payment.cents),created:payment.time})
     original=JSON.stringify(draft)
     render()
@@ -469,23 +462,24 @@
   }
   function editor() {
     const d=draft, personal=book==='p'
+    const source=d.paymentId && sourceApp(inbox.items.find(item=>item.id===d.paymentId)?.channel)
     const c=cat(d.category), sub=d.subcategory && cat(d.subcategory)
     const categoryButton=btn('pickCategory','<span>分类</span>'+icon('tag',20)+'<b>'+esc(c.name)+(sub?' · '+esc(sub.name):'')+'</b>'+icon('chevron-right',18),'category-field')
     const companyCats=personal?'':'<div class="split"><h2>分类</h2>'+btn('manage','管理'+icon('chevron-right',16),'subtle')+'</div>'+
       '<div class="grid">'+cats(d.kind).map(item=>btn('choose:'+item.id,esc(item.name),item.id===d.category?'selected':'')).join('')+'</div>'
     return menuHeader((d.id?'编辑':d.paymentId?'确认支出':'记一笔')+' · '+bookName(),'back',d.id?tool('delete','trash','删除这笔账'):'')+
       '<div class="editor'+(personal?' personal':'')+'">'+(d.paymentId?
-        '<div class="pay-source">'+icon('receipt',21)+channelName(d.channel)+' · 支出提醒<span>'+paymentTime(d.created)+'</span></div>'+
+        '<div class="pay-source">'+icon('receipt',21)+(source?source+' · ':'')+'支出提醒<span>'+paymentTime(d.created)+'</span></div>'+
         '<div id="payment-matches"></div>':
         switcher(L.kinds,d.kind,'type'))+
-      '<div class="edit-money"><div class="split"><span>'+(L.refunded(d)?'原支出':L.kinds[d.kind])+'金额</span>'+btn('clear','清空','clear','清空金额')+'</div>'+
+      '<div class="edit-money"><div class="split"><span>'+L.kinds[d.kind]+'金额</span>'+btn('clear','清空','clear','清空金额')+'</div>'+
       '<div class="amount"><span class="cash">¥</span><strong class="cash" id="amount"></strong></div></div>'+
       (personal?'':companyCats)+'<div class="fields">'+(personal?categoryButton:'')+
       '<label class="date-field"><span>日期</span>'+icon('calendar',20)+'<span id="day-label">'+dateLabel(d.date)+'</span>'+icon('chevron-right',18)+
       '<input aria-label="记账日期" id="date" type="date" min="1900-01-01" max="2199-12-31" value="'+d.date+'"></label>'+
       '<label><span>备注</span>'+icon('notes',20)+'<input id="note" placeholder="写点备注（选填）" maxlength="128" value="'+esc(d.note)+'"></label></div>'+
       (personal && d.id && d.kind==='out' && byID(d.id).kind==='out' ?
-        btn('refund',icon('receipt-refund',21)+(L.refunded(d)?'已退 '+amount(L.refunded(d))+' · 实付 '+amount(L.net(d)):'登记退款')+
+        btn('refund',icon('receipt-refund',21)+'扣减退款'+
           icon('chevron-right',17),'refund-link'):personal?recentStrip(d.kind):'')+'</div>'+
       '<div class="dock">'+keypad()+'<div class="actions">'+(d.paymentId?btn('back','稍后再记','secondary'):
         !d.id?btn('again','再记一笔','secondary'):'')+
@@ -528,8 +522,6 @@
     const now=Date.now(), cents=L.calculate(input)
     if(!cents) return toast(/[+-]/.test(input)?'请检查算式，金额应大于零':'请输入大于零的金额')
     if(!L.validDay(e.date)) return toast('请选择有效日期')
-    if(cents<L.refunded(e)) return toast('原支出不能小于已退款金额')
-    if(e.refunds?.some(r=>r.date<e.date)) return toast('支出日期不能晚于退款日期')
     const entry={...e,id:e.id||L.uid(),created:e.created||now,updated:now,cents,note:e.note.trim()}
     const moved=e.id && byID(e.id).date.slice(0,7)!==e.date.slice(0,7)
     const rows=e.id?db.entries.map(x=>x.id===e.id?entry:x):[entry,...db.entries]
@@ -554,7 +546,7 @@
     modal=name
     const up=settingsChild()?tool('back','chevron-left','返回设置'):
       ['logs','noticeDetail','paymentRules','refundPicker','payment','compareChild'].includes(name) || (name==='refund' && refund?.payment) ? tool('back','chevron-left','返回'):''
-    const level={manage:categoryParent?3:2,category:4,deleteCategory:4,sync:2,payments:2,payment:3,logs:3,noticeDetail:4,paymentRules:3,clearLogs:4,refundPicker:3,refund:4,undoRefund:5,pairForm:3,confirm:2,compareChild:2}[name]||1
+    const level={manage:categoryParent?3:2,category:4,deleteCategory:4,sync:2,payments:2,payment:3,logs:3,noticeDetail:4,paymentRules:3,clearLogs:4,refundPicker:3,refund:4,refundDelete:5,pairForm:3,confirm:2,compareChild:2}[name]||1
     motion.sheetChange(sheet,level,()=>{
       sheet.dataset.modal=name
       sheet.innerHTML='<div class="sheet-top">'+up+'<h2 id="sheet-title">'+esc(heading)+'</h2>'+action+tool(backTo,'x','关闭')+'</div><div class="sheet-body">'+html+'</div>'
@@ -619,7 +611,7 @@
       '<p>'+(monitor&&!running?'系统尚未启动常驻服务。可关闭后重新开启。':
       '用一条静音通知保持后台接收，可能略增耗电。点通知可补记一笔。')+'</p></div>':''
     const list=items.map(item=>btn('review:'+item.id,
-      icon(item.kind==='refund'?'receipt-refund':'receipt',23)+'<span>'+channelName(item.channel)+' · '+payKind(item)+
+      icon(item.kind==='refund'?'receipt-refund':'receipt',23)+'<span>'+sourceApp(item.channel)+' · '+payKind(item)+
       '<small>'+paymentTime(item.time)+'</small></span><b class="cash">'+amount(item.cents)+'</b>'+
       icon('chevron-right',17),'payment-row')).join('')
     show('payments','自动记账',
@@ -629,7 +621,7 @@
       (error?'<p>无法读取待确认记录，请稍后重试。</p>':
       '<section class="pay-info"><h3>'+icon('receipt',22)+'微信、支付宝'+
       '<small>'+(allowed?connected?'已连接':'等待系统连接':'未开启')+'</small></h3>'+
-      '<p>支付后选分类，退款时选原支出。确认后才会记入个人账。</p>'+resident+
+      '<p>支付后选分类。收到退款时选原支出，确认后扣减金额。</p>'+resident+
       (allowed?btn('access','管理通知使用权','secondary'):btn('access','开启通知使用权','primary'))+
       (allowed&&!alerts?'<p>允许「记账」发送通知，支付后可直接点提醒选分类。</p>'+btn('alerts','允许发送提醒','primary'):'')+
       (allowed&&alerts?btn('alerts','管理记账提醒','plain-wide'):'')+'</section>')+
@@ -694,12 +686,12 @@
       payKind({kind:original.currentKind})+' '+amount(original.currentCents)+'，仅供核对，未入账。</p>':''
     const date=new Date(item.postedAt||item.time)
     show('noticeDetail','通知原文','<section class="notice-card"><div class="split"><h3>'+
-      channelName(item.channel)+'</h3><small>'+paymentDay(date)+' · '+logClock(date)+'</small></div>'+
+      sourceApp(item.channel)+'</h3><small>'+paymentDay(date)+' · '+logClock(date)+'</small></div>'+
       '<dl>'+content+'</dl><div class="notice-reason"><b>当时未识别的原因</b><p>'+esc(item.reason||'未匹配交易格式')+
       '</p></div>'+now+'</section>'+
       '<div class="refund-fields"><label class="field">核对金额<input id="review-value" inputmode="decimal" maxlength="14" placeholder="填写实际金额"></label></div>'+
       '<p class="fine">请先确认交易已完成。下一步会转为待确认并清除原文，核对后才会入账。</p>'+
-      '<div class="confirm">'+btn('reviewRefund:'+id,'登记退款','secondary')+btn('reviewExpense:'+id,'补记支出','primary')+'</div>')
+      '<div class="confirm">'+btn('reviewRefund:'+id,'处理退款','secondary')+btn('reviewExpense:'+id,'补记支出','primary')+'</div>')
     // Keep arbitrary text out of HTML and preserve the original line breaks.
     for(const el of sheet.querySelectorAll('[data-field]'))
       el.textContent=original[el.dataset.field]||'（空）'
@@ -722,13 +714,13 @@
     const items=logs?.filter(item=>logFilter==='all' || item.channel===logFilter)
     const html=items?.map(item=>{
       const timing=logTiming(item)
-      return '<article class="log-item"><div class="split"><b>'+channelName(item.channel)+' · '+payKind(item)+'</b>'+
+      return '<article class="log-item"><div class="split"><b>'+sourceApp(item.channel)+' · '+payKind(item)+'</b>'+
         (item.cents?'<strong class="cash">'+amount(item.cents)+'</strong>':
           item.hasNotice?btn('noticeDetail:'+item.id,'查看原文'+icon('chevron-right',16),'notice-link'):
           '<small>仅有摘要</small>')+'</div>'+
         '<p>'+esc(item.summary)+'</p>'+(item.reason?'<div class="log-reason">'+esc(item.reason)+'</div>':'')+
         '<div class="split"><small>'+timing.label+
-        '</small><small class="log-state '+item.state+'">'+labels[item.state]+'</small></div>'+
+        '</small><small class="log-state '+item.state+'">'+(item.state==='saved' && item.kind==='refund'?'已处理':labels[item.state])+'</small></div>'+
         timing.html+'</article>'
     }).join('')
     const scroll=modal==='logs'?sheet.scrollTop:modal==='noticeDetail'?logScroll:0
@@ -740,87 +732,95 @@
     fitCash(sheet.querySelectorAll('.cash'))
   }
   const entryTitle=e=>[cat(e.category).name,cat(e.subcategory)?.name,e.note].filter(Boolean).join(' · ')
-  const entryInfo=e=>[e.date,channelName(e.channel)||'手动记录'].join(' · ')
   function refundOptions(item) {
     const day=L.day(new Date(item.time))
-    const score=e=>(e.channel===item.channel?2:0)+(L.net(e)===item.cents?1:0)
+    const score=e=>e.cents===item.cents?1:0
     const rows=L.list(db,'p','',{kind:'out',query:refundQuery})
-      .filter(e=>e.date<=day && L.net(e)>=item.cents)
+      .filter(e=>e.date<=day && e.cents>=item.cents)
       .sort((a,b)=>score(b)-score(a))
     if(!rows.length) return '<p class="fine">'+(refundQuery?'没找到匹配的支出，换个关键词试试。':
       '暂无可匹配的个人支出。可先补记原支出，再回来处理退款。')+'</p>'
     return rows.slice(0,refundLimit).map(e=>btn('refundEntry:'+e.id,
-      '<span><b>'+esc(entryTitle(e))+'</b><small>'+entryInfo(e)+'</small>'+
-      '<small>原支出 '+amount(e.cents)+' · 已退 '+amount(L.refunded(e))+'</small></span>'+
-      '<strong class="cash"><small>可退</small>'+amount(L.net(e))+'</strong>'+icon('chevron-right',17),'payment-row refund-option')).join('')+
+      '<span><b>'+esc(entryTitle(e))+'</b><small>'+e.date+'</small></span>'+
+      '<strong class="cash">'+amount(e.cents)+'</strong>'+icon('chevron-right',17),'payment-row refund-option')).join('')+
       (rows.length>refundLimit?btn('refundMore','查看更多','plain-wide'):'')
   }
   function refundPicker(payment) {
     refund={payment}
     show('refundPicker','选择原支出',
-      '<section class="pay-card"><div>'+channelName(payment.channel)+' · 退款<span>'+paymentTime(payment.time)+
+      '<section class="pay-card"><div>'+sourceApp(payment.channel)+' · 退款<span>'+paymentTime(payment.time)+
       '</span></div><strong class="cash">'+amount(payment.cents)+'</strong></section>'+
-      duplicateHint(payment)+
-      '<p class="fine">仅列出退款当天及之前、剩余可退金额足够的个人支出。请核对原单。</p>'+
-      '<label class="field">'+icon('search',19)+'<input id="refund-query" type="search" placeholder="搜索分类、备注或渠道" value="'+esc(refundQuery)+'"></label>'+
+      '<p class="fine">选一笔支出扣减退款。已经手动扣过的，请忽略这条提醒。</p>'+
+      '<label class="field">'+icon('search',19)+'<input id="refund-query" type="search" placeholder="搜索金额、分类或备注" value="'+esc(refundQuery)+'"></label>'+
       '<div class="payment-list" id="refund-results">'+refundOptions(payment)+'</div>'+
       '<div class="confirm">'+btn('ignorePay:'+payment.id,'忽略','secondary')+btn('back','稍后处理','primary')+'</div>')
     fitCash(sheet.querySelectorAll('.cash'))
   }
-  function refundForm(entry,payment) {
+  function refundForm(entry,payment,value='') {
     refund={entry,payment}
-    const left=L.net(entry)
-    const date=payment?L.day(new Date(payment.time)):entry.date>today()?entry.date:today()
-    const previous=(entry.refunds||[]).slice().reverse().map(r=>
-      '<div class="refund-record"><span>'+r.date+(channelName(r.channel)?' · '+channelName(r.channel):'')+
-      '</span><b class="cash">'+amount(r.cents)+'</b>'+btn('undoRefund:'+r.id,'撤销','subtle')+'</div>').join('')
-    const duplicate=payment && duplicateHint(payment,date)
-    show('refund',payment?channelName(payment.channel)+'退款确认':left?'登记退款':'退款明细',
-      '<div class="refund-summary"><b>'+esc(entryTitle(entry))+'</b><small>'+entryInfo(entry)+'</small>'+
-      '<div class="split"><span>原支出 '+amount(entry.cents)+'</span><span>已退 '+amount(L.refunded(entry))+'</span><span>可退 '+amount(left)+'</span></div></div>'+
-      (left?'<div class="refund-fields"><div class="field"><label for="refund-value">退款金额</label><input id="refund-value" inputmode="decimal" maxlength="14" placeholder="0.00" value="'+
-        (payment?L.decimal(payment.cents):'')+'"'+(payment?' readonly':'')+'>'+
+    show('refund',payment?sourceApp(payment.channel)+'退款':'扣减退款',
+      '<div class="refund-summary"><b>'+esc(entryTitle(entry))+'</b><small>'+entry.date+'</small>'+
+      '<div class="split"><span>当前支出</span><strong class="cash">'+amount(entry.cents)+'</strong></div></div>'+
+      '<div class="refund-fields"><div class="field"><label for="refund-value">退款金额</label>'+
+      '<input id="refund-value" inputmode="decimal" maxlength="14" placeholder="0.00" value="'+
+        (payment?L.decimal(payment.cents):esc(value))+'"'+(payment?' readonly':'')+'>'+
         (payment?'':btn('refundAll','全退','subtle'))+'</div>'+
-        '<label class="field"><span>退款日期</span><input id="refund-day" type="date" min="'+entry.date+'" max="2199-12-31" value="'+date+'"></label></div>':'')+
-      (payment?'<div id="refund-matches">'+duplicate+'</div>':'')+
-      '<p class="fine">退款从原支出月份扣减，不计入收入。这里只记账，不会发起实际退款。</p>'+
-      (left?btn('saveRefund',duplicate?'仍记新的一笔':'确认登记','primary'):'')+
-      (!payment && previous?'<h3 class="inbox-title">已退 '+amount(L.refunded(entry))+'</h3><div class="menu-list">'+previous+'</div>':''))
+      '<div class="split refund-preview"><span>扣减后支出</span><strong class="cash" id="refund-result" aria-live="polite"></strong></div></div>'+
+      '<p class="fine">只修改这笔支出，不会向商家发起退款。</p>'+
+      btn('saveRefund','确认扣减','primary'))
+    previewRefund()
+  }
+  function refundAmount() {
+    return refund.payment?.cents ?? L.cents($('#refund-value').value.trim())
+  }
+  function previewRefund() {
+    const cents=refundAmount(), current=refund.entry.cents
+    const full=cents===current
+    const output=$('#refund-result')
+    output.textContent=!cents?'—':cents>current?'超出当前支出':full?'全退后删除流水':amount(current-cents)
+    const button=sheet.querySelector('[data-act="saveRefund"]')
+    button.disabled=!cents || cents>current
+    button.textContent=full?'全额退款':'确认扣减'
+    output.style.fontSize=''
     fitCash(sheet.querySelectorAll('.cash'))
   }
-  function updateRefund(remove=false) {
-    const {entry,payment,undo}=refund
+  function updateRefund(confirmFull=false) {
+    if(!sheet.open || modal!==(confirmFull?'refundDelete':'refund')) return
+    const {entry,payment}=refund
+    if(byID(entry.id)!==entry) return toast('这笔支出已变化，请重新选择')
     let next
-    try {
-      next=remove?L.removeRefund(entry,undo):L.addRefund(entry,{
-        id:L.uid(),cents:payment?.cents||L.cents($('#refund-value').value.trim()),
-        date:$('#refund-day').value,created:Date.now(),channel:payment?.channel
-      })
-    } catch(error) {toast(error.message);return}
-    next.updated=Date.now()
-    if(!save({entries:db.entries.map(e=>e.id===next.id?next:e)},payment?.id)) return
-    close();draft=null
+    try { next=L.applyRefund(entry,confirmFull?entry.cents:refundAmount()) }
+    catch(error) {toast(error.message);return}
+    if(!next && !confirmFull) {
+      show('refundDelete','全退并删除这笔支出？',
+        '<p>'+esc(entryTitle(entry))+' · '+entry.date+' · '+amount(entry.cents)+'<br>确认后将从流水和统计中移除，无法撤销。</p>'+
+        '<div class="confirm">'+btn('back','取消','secondary')+btn('confirmFullRefund','确认删除','primary danger')+'</div>')
+      return
+    }
+    const entries=next?db.entries.map(e=>e.id===entry.id?next:e):db.entries.filter(e=>e.id!==entry.id)
+    if(!save({entries},payment?.id)) return
+    close();draft=null;refund=null
     if(payment) {
       book='p';tab='home';period=entry.date.slice(0,7);rowLimit=pageSize
-      const index=L.list(db,book,period).findIndex(e=>e.id===entry.id)
-      rowLimit=Math.max(pageSize,index+1)
+      if(next) {
+        const index=L.list(db,book,period).findIndex(e=>e.id===entry.id)
+        rowLimit=Math.max(pageSize,index+1)
+      }
     }
     render(payment?0:scrollBeforeEdit)
-    const row=page.querySelector('[data-act="edit:'+entry.id+'"]')
-    if(payment) row?.scrollIntoView({block:'nearest'})
-    motion.highlight(row)
-    toast(remove?'已撤销退款记录':'已登记退款 · 实付 '+amount(L.net(next)))
+    if(next) {
+      const row=page.querySelector('[data-act="edit:'+entry.id+'"]')
+      if(payment) row?.scrollIntoView({block:'nearest'})
+      motion.highlight(row)
+    }
+    toast(next?'支出已改为 '+amount(next.cents):'已全退，流水已删除')
   }
   function duplicateHint(item,date=L.day(new Date(item.time)),cents=item.cents) {
     if(!date || !cents) return ''
-    const rows=[], isRefund=item.kind==='refund'
+    const rows=[]
     for(const e of db.entries) {
-      if(e.book!=='p' || e.kind!=='out') continue
-      for(const record of isRefund ? e.refunds||[] : [e]) {
-        if(record.cents!==cents || record.date!==date) continue
-        const details=entryInfo(record)+(isRefund?' · 原单 '+e.date+' '+amount(e.cents):'')
-        rows.push('<div><b>'+esc(entryTitle(e))+'</b><small>'+details+'</small></div>')
-      }
+      if(e.book!=='p' || e.kind!=='out' || e.cents!==cents || e.date!==date) continue
+      rows.push('<div><b>'+esc(entryTitle(e))+'</b><small>'+e.date+'</small></div>')
     }
     if(!rows.length) return ''
     return '<section class="pay-matches"><div class="split"><b>同日同额'+payKind(item)+' · '+rows.length+' 笔</b>'+
@@ -850,7 +850,7 @@
   function paymentReview(item) {
     const choices=payShortcuts.map(cat).filter(c=>c?.book==='p' && c.kind==='out')
     show('payment','支出待确认',
-      '<section class="pay-card"><div>'+channelName(item.channel)+'<span>'+paymentTime(item.time)+'</span></div>'+
+      '<section class="pay-card"><div>'+sourceApp(item.channel)+'<span>'+paymentTime(item.time)+'</span></div>'+
       '<strong class="cash">'+amount(item.cents)+'</strong></section>'+
       duplicateHint(item)+
       '<div class="pay-options">'+choices.map(c=>btn('payCat:'+item.id+','+c.id,
@@ -915,7 +915,7 @@
         btn('restore','从服务器恢复账本','primary')+btn('pairForm','重新配对','plain-wide'):s.paired?
           btn('syncNow','立即同步','primary')+btn('pairForm','重新配对','plain-wide'):
           pairFields())+
-      '<p class="fine">首次同步个人账和公司账，以后只传分类、流水和退款的变更，包括删除。待确认的支付和监听日志只留在手机。</p>'+
+      '<p class="fine">首次同步个人账和公司账，以后只传分类和流水的变更，包括删除。待确认的支付和监听日志只留在手机。</p>'+
       '<p class="fine">卸载或清除数据后，未同步的记录无法找回。</p>')
   }
   function pairFields() {
@@ -1120,7 +1120,7 @@
       else if(['payment','logs','paymentRules','refundPicker'].includes(modal)) paymentsMenu()
       else if(modal==='clearLogs' || modal==='noticeDetail') paymentLogs()
       else if(modal==='refund' && refund.payment) refundPicker(refund.payment)
-      else if(modal==='undoRefund') refundForm(refund.entry)
+      else if(modal==='refundDelete') refundForm(refund.entry,refund.payment,L.decimal(refund.entry.cents))
       else if(modal==='category' && quickCreate) {quickCreate=false;categoryPicker(pickerRoot)}
       else if(modal==='category') manage()
       else if(modal==='manage' && categoryParent) {categoryParent='';manage()}
@@ -1254,7 +1254,6 @@
       case 'quick': chooseCategory(arg);break
       case 'type':
         if(draft.kind!==arg){
-          if(L.refunded(draft)) return toast('请先撤销这笔支出的退款')
           Object.assign(draft,{kind:arg},firstChoice(arg))
           render()
           const dx=arg==='in'?12:-12
@@ -1264,7 +1263,7 @@
         break
       case 'save': submit();break
       case 'again': submit(true);break
-      case 'delete': confirmDialog('remove','删除这笔账？',L.refunded(draft)?'这笔账及其退款记录会一起删除。':'删除后将同步更新流水和统计。','删除');break
+      case 'delete': confirmDialog('remove','删除这笔账？','删除后将同步更新流水和统计。','删除');break
       case 'remove':
         if(!save({entries:db.entries.filter(x=>x.id!==draft.id)}))break
         close();draft=null;render(scrollBeforeEdit);toast('已删除');break
@@ -1278,7 +1277,7 @@
       case 'reviewRefund': reviewNotice(arg,'refund');break
       case 'logFilter': logFilter=arg;sheet.scrollTop=0;paymentLogs();break
       case 'clearLogs':
-        show('clearLogs','清空监听日志？','<p>所有渠道的日志和通知原文都将删除。待确认提醒和账本不受影响。</p><div class="confirm">'+
+        show('clearLogs','清空监听日志？','<p>微信和支付宝的日志和通知原文都将删除。待确认提醒和账本不受影响。</p><div class="confirm">'+
           btn('back','取消','secondary')+btn('confirmClearLogs','清空','primary danger')+'</div>')
         break
       case 'confirmClearLogs':
@@ -1293,16 +1292,9 @@
         $('#refund-results').innerHTML=refundOptions(refund.payment)
         fitCash(sheet.querySelectorAll('.cash'))
         break
-      case 'refundAll': $('#refund-value').value=L.decimal(L.net(refund.entry));break
+      case 'refundAll': $('#refund-value').value=L.decimal(refund.entry.cents);previewRefund();break
       case 'saveRefund': updateRefund();break
-      case 'undoRefund': {
-        const r=refund.entry.refunds.find(r=>r.id===arg)
-        refund.undo=arg
-        show('undoRefund','撤销退款记录？','<p>将从这笔账中移除 '+r.date+' 的 '+amount(r.cents)+' 退款，原月份支出会相应增加。</p>'+
-          '<div class="confirm">'+btn('back','取消','secondary')+btn('confirmUndoRefund','撤销记录','primary')+'</div>')
-        break
-      }
-      case 'confirmUndoRefund': updateRefund(true);break
+      case 'confirmFullRefund': updateRefund(true);break
       case 'access': case 'alerts': native.paymentSettings(act==='alerts');break
       case 'monitor': native.setPaymentMonitor(!inbox.monitor);break
       case 'review': openPayment(arg);break
@@ -1363,11 +1355,7 @@
       $('#refund-results').innerHTML=refundOptions(refund.payment)
       fitCash(sheet.querySelectorAll('.cash'))
     }
-    if(el.id==='refund-day' && refund?.payment) {
-      const matches=duplicateHint(refund.payment,el.value)
-      $('#refund-matches').innerHTML=matches
-      sheet.querySelector('[data-act="saveRefund"]').textContent=matches?'仍记新的一笔':'确认登记'
-    }
+    if(el.id==='refund-value') previewRefund()
     if(el.id==='query'){rowLimit=pageSize;query=el.value;$('#matches').innerHTML=searchResults();fitCash()}
     if(el.id==='cat-query') {
       const options=$('#cat-options')

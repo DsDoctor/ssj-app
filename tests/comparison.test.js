@@ -12,22 +12,20 @@ function fixture() {
   db.entries=[
     entry('last','2025-12-30',trip,'p-out-home-lodging',65000),
     entry('taxi','2025-12-01',car,car+'-taxi',4000),
-    L.addRefund(entry('hotel','2026-01-01',trip,'p-out-home-lodging',21000),
-      {id:'refund',date:'2027-01-04',cents:5000,created:2}),
-    L.addRefund(entry('tour','2026-01-01',trip,trip+'-tour',9000),
-      {id:'full',date:'2026-02-28',cents:9000,created:3}),
+    L.applyRefund(entry('hotel','2026-01-01',trip,'p-out-home-lodging',21000),5000,Date.UTC(2027,0,4)),
+    L.applyRefund(entry('tour','2026-01-01',trip,trip+'-tour',9000),9000,3),
     entry('tripmeal','2026-01-02',trip,trip+'-meals',3000),
     entry('other','2026-01-03',trip,'',1500),
     entry('meal','2026-01-03',food,food+'-meal',4200),
     entry('march','2026-03-01',car,car+'-parking',1000),
     entry('income','2026-01-03','p-in-moneybag','p-in-moneybag-base',600000,'in'),
     entry('office','2026-01-03','c-out-plane','',9000,'out','c')
-  ]
+  ].filter(Boolean)
   assert.ok(L.validate(db))
   return db
 }
 
-test('月度跨年对比保留上月独有分类，变化按绝对金额排序，已退金额归原消费月',()=>{
+test('月度跨年对比保留上月独有分类，变化按绝对金额排序，按原消费月统计调整后支出',()=>{
   const db=fixture(), raw=JSON.stringify(db)
   const report=L.comparePeriods(db,'p','2026-01','out')
   assert.equal(report.previous,'2025-12')
@@ -63,7 +61,7 @@ test('没有参考记录、全退、可选日期起点都不生成虚假比较',
   assert.equal(empty.hasPrior,true)
   db.entries=db.entries.filter(e=>e.id==='tour')
   const returned=L.comparePeriods(db,'p','2026-01','out')
-  assert.equal(returned.hasCurrent,true)
+  assert.equal(returned.hasCurrent,false)
   assert.equal(returned.current,0)
   assert.deepEqual(returned.rows,[])
 })

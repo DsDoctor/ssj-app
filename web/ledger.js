@@ -446,8 +446,22 @@ const Ledger = (() => {
     return {...db,catalogRevision:Math.max(4,db.catalogRevision || 0),categories,entries}
   }
 
+  const legacyEntry = e => 'channel' in e || 'refunds' in e
   function upgrade(db) {
     if (![undefined,1,2,3].includes(db.categoryVersion)) return db
+    if(db.entries.some(legacyEntry)) {
+      // Check even the rows that will disappear, before discarding any detail.
+      // Preserve the original edit time so migration matches the server.
+      if(!validateLegacy(db)) throw new Error('旧账本校验失败，未调整金额')
+      const entries=[]
+      for(const e of db.entries) {
+        if(!legacyEntry(e)) { entries.push(e); continue }
+        const {channel,refunds=[],...entry}=e
+        for(const r of refunds) entry.cents-=r.cents
+        if(entry.cents>0) entries.push(entry)
+      }
+      db={...db,entries}
+    }
     // Ignore the old opt-in flag without mutating the original snapshot.
     if (db.companyEnabled!==undefined) {
       db={...db}
@@ -577,51 +591,37 @@ const Ledger = (() => {
   const validID = id => typeof id==='string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id)
   const validCents = value => Number.isSafeInteger(value) && value>0 && value<=9999999999999
 
-  // Keep the original price and refund dates. Reports attribute the net spend to the purchase.
-  const refunded = entry => entry.refunds?.reduce((total,r)=>total+r.cents,0) || 0
-  const net = entry => entry.cents-refunded(entry)
-  function refundProblem(entry,seen) {
-    if (!entry || entry.book!=='p' || entry.kind!=='out') return '只支持个人账的支出退款'
-    if (!validCents(entry.cents) || !validDay(entry.date)) return '原支出金额或日期无效'
-    if (!Array.isArray(entry.refunds)) return '退款记录格式无效'
+  function applyRefund(entry,cents,updated=Date.now()) {
+    if(!entry || entry.book!=='p' || entry.kind!=='out') throw new Error('只支持个人账的支出退款')
+    if(!validID(entry.id) || !validCents(entry.cents) || !validDay(entry.date) || 'refunds' in entry)
+      throw new Error('原支出无效，请重新打开账本')
+    if(!validCents(cents)) throw new Error('请输入有效的退款金额')
+    if(cents>entry.cents) throw new Error('退款金额不能超过当前支出')
+    if(!Number.isSafeInteger(updated) || updated<0) throw new Error('修改时间无效')
+    if(cents===entry.cents) return null
+    const {channel,...next}=entry
+    next.cents-=cents
+    next.updated=updated
+    return next
+  }
+
+  // Only local snapshots written before 1.21 may contain refund rows.
+  function validLegacyRefunds(entry,seen) {
+    if(entry.book!=='p' || entry.kind!=='out' || !Array.isArray(entry.refunds)) return false
     let remaining=entry.cents
     for (const r of entry.refunds) {
-      if (!r || !validID(r.id) || !Number.isSafeInteger(r.created) || r.created<0) return '退款记录无效'
-      if (seen.has(r.id)) return '这笔退款已记录'
-      if (!validCents(r.cents)) return '请输入有效的退款金额'
-      if (r.cents>remaining) return '退款金额不能超过剩余可退金额'
-      if (!validDay(r.date)) return '请选择有效的退款日期'
-      if (r.date<entry.date) return '退款日期不能早于原支出日期'
-      if (r.channel!==undefined && r.channel!=='alipay' && r.channel!=='wechat') return '退款渠道无效'
+      if(!r || !validID(r.id) || seen.has(r.id) || !Number.isSafeInteger(r.created) || r.created<0 ||
+          !validCents(r.cents) || r.cents>remaining || !validDay(r.date) || r.date<entry.date) return false
       remaining-=r.cents
       seen.add(r.id)
     }
-    return ''
+    return true
   }
-  function addRefund(entry,refund) {
-    const previous=entry?.refunds===undefined ? [] : entry.refunds
-    if (!Array.isArray(previous)) throw new Error('退款记录格式无效')
-    // Project just ledger fields, even when the source was a notification.
-    const {id,cents,date,created,channel}=refund || {}
-    const item={id,cents,date,created}
-    if (channel!==undefined) item.channel=channel
-    const next={...entry,refunds:[...previous,item]}
-    const issue=refundProblem(next,new Set([next.id]))
-    if (issue) throw new Error(issue)
-    return next
-  }
-  function removeRefund(entry,refundId) {
-    if (entry?.refunds===undefined) throw new Error('找不到这笔退款')
-    const issue=refundProblem(entry,new Set([entry.id]))
-    if (issue) throw new Error(issue)
-    const refunds=entry.refunds.filter(r=>r.id!==refundId)
-    if (refunds.length===entry.refunds.length) throw new Error('找不到这笔退款')
-    const next={...entry,refunds}
-    if (!refunds.length) delete next.refunds
-    return next
-  }
-  function validate(db) {
+  const validate = db => validateSnapshot(db,false)
+  const validateLegacy = db => validateSnapshot(db,true)
+  function validateSnapshot(db,legacy) {
     if (!db || db.schema !== 1 || !Array.isArray(db.entries) || !Array.isArray(db.categories)) return false
+    if ('refunds' in db) return false
     if (db.companyEnabled !== undefined && typeof db.companyEnabled !== 'boolean') return false
     if (![undefined,1,2,3].includes(db.categoryVersion)) return false
     if (db.catalogRevision!==undefined && (!Number.isSafeInteger(db.catalogRevision) || db.catalogRevision<1)) return false
@@ -657,7 +657,8 @@ const Ledger = (() => {
       totals[e.book] += e.cents
       if (!Number.isSafeInteger(totals[e.book])) return false
       seen.add(e.id)
-      if (e.refunds!==undefined && refundProblem(e,seen)) return false
+      if (!legacy && legacyEntry(e)) return false
+      if ('refunds' in e && !validLegacyRefunds(e,seen)) return false
     }
     return true
   }
@@ -717,13 +718,14 @@ const Ledger = (() => {
     db.categories=[]
     for(const book of bookIds) {
       const data=response.books.find(row=>row?.book===book)
-      fields(data,['book','categories','entries','refunds'])
-      const {categories,entries,refunds}=data
-      requireValid([categories,entries,refunds].every(Array.isArray))
+      if(data?.refunds!==undefined) throw new Error('服务器账本校验失败，请先升级家庭同步服务')
+      fields(data,['book','categories','entries'])
+      const {categories,entries}=data
+      requireValid(Array.isArray(categories) && Array.isArray(entries))
       const local=presets.filter(c=>c.book===book)
       if(heads[book]===null) {
         // First sync can be interrupted after committing only one book.
-        requireValid(!categories.length && !entries.length && !refunds.length)
+        requireValid(!categories.length && !entries.length)
         db.categories.push(...local)
         continue
       }
@@ -749,26 +751,12 @@ const Ledger = (() => {
       restored.sort((a,b)=>rank(a)-rank(b))
       for(const c of restored) db.categories.push(c)
 
-      const originals=new Map()
       for(const row of entries) {
-        fields(row,['id','kind','category','subcategory','date','cents','note','created','updated','channel'])
-        requireValid((row.channel===undefined || row.channel==='wechat' || row.channel==='alipay') &&
-          (row.subcategory===undefined || validID(row.subcategory)))
-        const entry={...row,book}
-        originals.set(entry.id,entry)
-        db.entries.push(entry)
-      }
-      for(const row of refunds) {
-        fields(row,['id','entry','date','cents','created','channel'])
-        const {entry,...refund}=row
-        const original=originals.get(entry)
-        requireValid(original)
-        if(!original.refunds) original.refunds=[]
-        original.refunds.push(refund)
+        fields(row,['id','kind','category','subcategory','date','cents','note','created','updated'])
+        requireValid(row.subcategory===undefined || validID(row.subcategory))
+        db.entries.push({...row,book})
       }
     }
-    // Check IDs, relationships, money limits and combined refund totals
-    // against exactly the same rules as a normal local read.
     requireValid(validate(db))
     // If an older phone last wrote these records, preserve its exact baseline
     // until the first read can queue the migration as a real local change.
@@ -778,8 +766,6 @@ const Ledger = (() => {
     return db
   }
 
-  // Match the original transaction amount on a payment receipt. Reports still
-  // use the net spend, even when a refund came in after the purchase month.
   const searchCents = text => cents(text.trim().replace(/^[¥￥]\s*|\s*元$/g,''))
   function amountRange(lower='',upper='') {
     const min=lower.trim(), max=upper.trim()
@@ -804,38 +790,32 @@ const Ledger = (() => {
   function list(db, book, period, {kind='',category='',subcategory,query='',minCents,maxCents}={}) {
     const q=query.trim().toLowerCase()
     const exact=q && searchCents(q)
-    const channelMatches = channel => (channel==='alipay' && '支付宝'.includes(q)) ||
-      (channel==='wechat' && '微信支付'.includes(q))
     const matches=q && !exact && matchingCategories(db,q)
     return db.entries.filter(e=>e.book===book && e.date.startsWith(period)
       && (!kind || e.kind===kind) && (!category || e.category===category)
       && (subcategory===undefined || (e.subcategory || '')===subcategory)
       && (minCents===undefined || e.cents>=minCents) && (maxCents===undefined || e.cents<=maxCents)
-      && (exact ? e.cents===exact : !q || e.note.toLowerCase().includes(q) || matches.has(e.category) || matches.has(e.subcategory)
-        || channelMatches(e.channel) || (e.refunds?.length &&
-          ('退款'.includes(q) || e.refunds.some(r=>channelMatches(r.channel))))))
+      && (exact ? e.cents===exact : !q || e.note.toLowerCase().includes(q) || matches.has(e.category) || matches.has(e.subcategory)))
       .sort((a,b)=>b.date.localeCompare(a.date) || b.created-a.created)
   }
   function sum(entries) {
     let income=0, expense=0
     for (const e of entries) {
       if (e.kind==='in') income+=e.cents
-      else expense+=net(e)
+      else expense+=e.cents
     }
     return {income,expense,balance:income-expense}
   }
   function ranking(entries,kind,byChild=false) {
     const groups=new Map()
     for(const e of entries) if(e.kind===kind) {
-      const amount=net(e)
-      if (!amount) continue
       const id=byChild ? e.subcategory || '' : e.category
-      groups.set(id,(groups.get(id)||0)+amount)
+      groups.set(id,(groups.get(id)||0)+e.cents)
     }
     return [...groups].sort((a,b)=>b[1]-a[1])
   }
   // Compare the same book and direction, even when a category appears in
-  // just one period. Refunds reduce spend on the purchase date in both.
+  // just one period.
   function comparePeriods(db,book,period,kind,parent='') {
     const annual=period.length===4
     const previous=annual ? String(Number(period)-1) : moveMonth(period,-1)
@@ -844,12 +824,11 @@ const Ledger = (() => {
     let current=0, prior=0, hasCurrent=false, hasPrior=false
     for(const e of db.entries) {
       if(e.book!==book || e.kind!==kind || (parent && e.category!==parent)) continue
-      const value=net(e)
+      const value=e.cents
       let group
       if(e.date.startsWith(period)) { current+=value; hasCurrent=true; group=now }
       else if(e.date.startsWith(previous)) { prior+=value; hasPrior=true; group=then }
       else continue
-      if(!value) continue
       const id=parent ? e.subcategory || '' : e.category
       group.set(id,(group.get(id)||0)+value)
     }
@@ -860,7 +839,7 @@ const Ledger = (() => {
     }).sort((a,b)=>Math.abs(b.change)-Math.abs(a.change) || b.current-a.current)
     return {period,previous,current,prior,change:current-prior,hasCurrent,hasPrior,rows}
   }
-  return {initial,upgrade,validate,restoreDelta,deletionPlan,removeCategory,suggestName,appearance,pickerHint,matchesPicker,isTravelRoot,books,kinds,colors,icons,two,day,asDate,validDay,moveMonth,cents,searchCents,amountRange,calculate,decimal,cash,uid,refunded,net,addRefund,removeRefund,list,sum,ranking,comparePeriods}
+  return {initial,upgrade,validate,validateLegacy,restoreDelta,deletionPlan,removeCategory,suggestName,appearance,pickerHint,matchesPicker,isTravelRoot,books,kinds,colors,icons,two,day,asDate,validDay,moveMonth,cents,searchCents,amountRange,calculate,decimal,cash,uid,applyRefund,list,sum,ranking,comparePeriods}
 })()
 if (typeof window !== 'undefined') window.restoreDelta = response => {
   try { return JSON.stringify(Ledger.restoreDelta(response)) } catch { return null }

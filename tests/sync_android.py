@@ -173,7 +173,7 @@ async function probe() {
     a.syncNow()
     await ack()
     db.entries.pop()
-    db.entries[0] = Ledger.addRefund(entry,{id:'refund1',date:'2027-01-03',cents:400,created:3000,channel:'wechat'})
+    db.entries[0] = Ledger.applyRefund(entry,400,3000)
     db = Ledger.removeCategory(db,entry.category,'p-out-dots')
     save()
     await ack()
@@ -191,16 +191,16 @@ async function probe() {
     check(!a.save(JSON.stringify(Ledger.initial())), '旧页面不应覆盖刚恢复的账本')
     entry.cents=2200
     entry.updated=2000
-    db.entries[0] = Ledger.addRefund(entry,{id:'refund1',date:'2027-01-03',cents:400,created:3000,channel:'wechat'})
+    db.entries[0] = Ledger.applyRefund(entry,400,3000)
     db = Ledger.removeCategory(db,entry.category,'p-out-dots')
     const restored = Ledger.upgrade(JSON.parse(a.load()))
     check(Ledger.validate(restored) && restored.entries.length === 1 && restored.entries[0].note==='早餐🍊' &&
-      restored.entries[0].refunds[0].channel==='wechat' && Ledger.sum(restored.entries).expense===1800 &&
+      !('channel' in restored.entries[0]) && !('refunds' in restored.entries[0]) && Ledger.sum(restored.entries).expense===1800 &&
       restored.entries[0].category==='p-out-dots' &&
       !restored.entries[0].subcategory && !restored.categories.some(c=>c.id===entry.category||c.parent===entry.category),
       '恢复后分类、转移的流水或原文不一致')
     db = restored
-    for (let i=0;i<6800;i++) db.entries.push({...db.entries[0],refunds:undefined,id:'large'+i,note:'大'.repeat(120)})
+    for (let i=0;i<6800;i++) db.entries.push({...db.entries[0],id:'large'+i,note:'大'.repeat(120)})
     check(new TextEncoder().encode(JSON.stringify(db)).length>2097152, '压测数据不足')
     save()
     await ack()
@@ -275,7 +275,9 @@ def main():
                 assert first["book"] == "p" and company["book"] == "c"
                 assert not any("icon" in c or "color" in c for c in first["categories"])
                 assert len(edit["entries"]) == 2 and not edit["categories"]
-                assert transfer["delete"]["entries"] == ["test2"] and len(transfer["refunds"]) == 1
+                assert transfer["delete"]["entries"] == ["test2"] and transfer["entries"][0]["cents"] == 1800
+                assert all("refunds" not in req and "refunds" not in req["delete"]
+                           for req in (first, company, edit, transfer))
                 assert len(transfer["entries"]) == 1 and not transfer["categories"]
                 print("已验证首次上传、同批重试、增量写入、删除、分类转移与退款", flush=True)
                 run_phase(folder, store, port, "pair")
@@ -333,7 +335,7 @@ def main():
                     assert len(store.history) == before + 1, "后台任务没有补传"
                     last = json.loads(store.history[-1])
                     assert len(last["entries"]) == 1 and last["entries"][0]["note"] == "离线修改"
-                    assert not last["categories"] and not last["refunds"]
+                    assert not last["categories"] and "refunds" not in last
                     print("Wi-Fi 恢复后后台自动补传，仅发 1 条修改", flush=True)
                 finally:
                     adb("shell", "svc", "wifi", "enable")

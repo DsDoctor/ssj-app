@@ -1,6 +1,6 @@
 -- 「记账」单手机增量同步，PostgreSQL 18。正式目标为个人数据库 ds_db 下的 ledger 模式。
 -- 仅用于首次初始化。若模式已经存在，CREATE SCHEMA 会报错并中止事务，不覆盖原有内容。
--- 共四张实体表。配对、批次先后判断及跨行校验由同步服务在同一写事务中处理。
+-- 共三张实体表。配对、批次先后判断及跨行校验由同步服务在同一写事务中处理。
 BEGIN;
 SET LOCAL search_path = pg_catalog;
 CREATE SCHEMA ledger;
@@ -46,7 +46,6 @@ CREATE TABLE ledger.entries (
     category_id    text NOT NULL,
     subcategory_id text,
     amount_cents   bigint NOT NULL CHECK (amount_cents BETWEEN 1 AND 9999999999999),
-    channel        text CHECK (channel IN ('wechat', 'alipay')),
     note           varchar(256) NOT NULL DEFAULT '',
     created_ms     bigint NOT NULL,
     updated_ms     bigint NOT NULL,
@@ -57,23 +56,11 @@ CREATE TABLE ledger.entries (
         REFERENCES ledger.categories(category_id, parent_id)
         DEFERRABLE INITIALLY DEFERRED
 );
-COMMENT ON TABLE ledger.entries IS '收支流水，每笔原交易一行';
+COMMENT ON TABLE ledger.entries IS '收支流水，每笔按最终金额记一行';
 COMMENT ON COLUMN ledger.entries.kind IS 'in 收入，out 支出。';
-COMMENT ON COLUMN ledger.entries.amount_cents IS '原始金额，单位为人民币分，未扣除退款。';
+COMMENT ON COLUMN ledger.entries.amount_cents IS '最终收支金额，单位为人民币分。';
 COMMENT ON COLUMN ledger.entries.booked_on IS '手机记账日期，用于月度和年度统计。';
 CREATE INDEX entries_book_date_idx ON ledger.entries (book_id, booked_on DESC, created_ms DESC);
 CREATE INDEX entries_category_idx ON ledger.entries (category_id, subcategory_id);
 
--- 保留原付款金额，每次退款单独一行。净支出查询时计算，不另存一份。
-CREATE TABLE ledger.refunds (
-    refund_id    text PRIMARY KEY CHECK (refund_id ~ '^[A-Za-z0-9_-]{1,80}$'),
-    entry_id     text NOT NULL REFERENCES ledger.entries(entry_id) ON DELETE CASCADE,
-    refunded_on  date NOT NULL CHECK (refunded_on BETWEEN DATE '1900-01-01' AND DATE '2199-12-31'),
-    amount_cents bigint NOT NULL CHECK (amount_cents BETWEEN 1 AND 9999999999999),
-    channel      text CHECK (channel IN ('wechat', 'alipay')),
-    created_ms   bigint NOT NULL
-);
-COMMENT ON TABLE ledger.refunds IS '退款明细，一笔支出可对应多次退款';
-COMMENT ON COLUMN ledger.refunds.amount_cents IS '本次退款金额，单位为人民币分。';
-CREATE INDEX refunds_entry_idx ON ledger.refunds (entry_id);
 COMMIT;

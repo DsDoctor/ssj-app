@@ -138,52 +138,43 @@
   const companyCategory = 'c-in-briefcase'
   const shopping = 'p-out-shopping-cart', transport = 'p-out-car'
 
-  // Use the sole 18.70 expense, then undo both refunds before the later scenarios.
   function checkRefunds(original) {
-    function open() {
-      tap('edit:' + original.id)
+    function open(id) {
+      tap('edit:' + id)
       tap('refund')
-      check(dialog.open && dialog.dataset.modal === 'refund', '未打开原单退款')
+      check(dialog.open && dialog.dataset.modal === 'refund' && !dialog.querySelector('#refund-day'), '退款不需要记录日期')
     }
-    function verifyRefunds(balance, expense, n) {
-      check(!dialog.open && page.matches('.home'), '退款操作未返回流水')
-      summary(balance, 1)
-      const totals = page.querySelectorAll('.totals .cash')
-      check(totals[0].textContent === '¥0.00' && totals[1].textContent === expense,
-        '退款未冲减支出或误计为收入')
-      const row = snapshot().entries[0]
-      check(row.id === original.id && row.cents === original.cents && row.note === original.note &&
-        row.date === original.date && (row.refunds || []).length === n, '退款误改原单或记录条数异常')
-      return row.refunds
-    }
-    open()
-    fill('refund-day', date)
+    open(original.id)
     fill('refund-value', '2.70')
+    check(find('#refund-result').textContent === '¥16.00','预览扣减金额不符')
     tap('saveRefund')
-    const [partial] = verifyRefunds('−¥16.00', '¥16.00', 1)
-    check(partial.cents === 270 && partial.date === date, '部分退款金额或日期错误')
-    open()
+    summary('−¥16.00', 1)
+    const row = snapshot().entries[0]
+    check(row.cents === 1600 && row.id === original.id && row.date === original.date &&
+      row.created === original.created && row.note === original.note && !('refunds' in row), '扣减后应只改原支出')
+    open(original.id)
     const before = Android.load()
     fill('refund-value', '16.01')
-    if (!find('[data-act="saveRefund"]').disabled) tap('saveRefund')
-    check(dialog.open && dialog.dataset.modal === 'refund' && Android.load() === before, '超额退款未拦截')
+    check(find('[data-act="saveRefund"]').disabled && Android.load() === before, '超额退款未拦截')
     tap('refundAll')
-    check(Number(find('#refund-value').value) === 16, '全退未扣除已退金额')
+    check(Number(find('#refund-value').value) === 16, '全退应按当前支出计算')
     tap('saveRefund')
-    const full = verifyRefunds('¥0.00', '¥0.00', 2)
-    const rest = full.find(r => r.id !== partial.id)
-    check(rest && rest.cents === 1600, '全退记录错误')
-    tap('stats')
-    check(!page.querySelector('.rank') && find('.balance').textContent === '¥0.00',
-      '全退后支出排行或结余错误')
-    tap('home')
-    for (const item of [rest, partial]) {
-      open()
-      tap('undoRefund:' + item.id)
-      tap('confirmUndoRefund')
-      if (item === rest) verifyRefunds('−¥16.00', '¥16.00', 1)
-      else verifyRefunds('−¥18.70', '¥18.70', 0)
-    }
+    check(dialog.dataset.modal === 'refundDelete' && Android.load() === before, '全退未等二次确认')
+    tap('back')
+    check(Number(find('#refund-value').value) === 16 && Android.load() === before, '取消后应回到原表单')
+    tap('close')
+    // Return the fixture to its original amount via the normal editor.
+    tap('clear')
+    digits('18.70')
+    tap('save')
+    add('out', meal, '8.00', '全退测试', date)
+    const other = snapshot().entries.find(e=>e.id!==original.id)
+    open(other.id)
+    tap('refundAll')
+    tap('saveRefund')
+    tap('confirmFullRefund')
+    summary('−¥18.70', 1)
+    check(snapshot().entries.length===1 && snapshot().entries[0].id===original.id, '全退应只删除所选流水')
   }
 
   function quickEntry() {

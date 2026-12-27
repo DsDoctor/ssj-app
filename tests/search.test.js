@@ -11,13 +11,11 @@ function sample() {
     id,date,cents,category:trip,subcategory,book:'p',kind:'out',note:'',created:1,updated:1,...extra
   })
   db.entries=[
-    make('recent','2026-12-15',3570,meals,{channel:'alipay',note:'当地小馆',
-      refunds:[{id:'partial',date:'2027-01-02',created:2,cents:570,channel:'wechat'}]}),
+    L.applyRefund(make('recent','2026-12-15',4140,meals,{note:'当地小馆'}),570,2),
     make('ordinary','2026-12-14',13570,daily+'-meal',{category:daily,note:'35.70'}),
     make('income','2026-12-10',3570,'p-in-moneybag-base',{kind:'in',category:'p-in-moneybag'}),
-    make('other','2026-01-08',4500,'',{channel:'alipay'}),
-    make('older','2025-11-01',3570,meals,{channel:'wechat',
-      refunds:[{id:'full',date:'2025-11-02',created:2,cents:3570}]}),
+    make('other','2026-01-08',4500,'',{note:'当地纪念品'}),
+    make('older','2025-11-01',3570,meals),
     make('company','2026-12-15',3570,'',{book:'c',category:'c-out-plane'})
   ]
   assert.ok(L.validate(db))
@@ -36,22 +34,23 @@ test('流水搜索支持当前月、全年和全部年份，按账本和收支�
   assert.equal(JSON.stringify(db),before)
 })
 
-test('纯金额按原交易额精确匹配，不匹配金额片段和同名备注，支出汇总扣除退款',()=>{
+test('金额精确匹配当前流水，不匹配原价、金额片段或同名备注，退款只按文字匹配',()=>{
   const db=sample()
   for(const query of ['35.7','35.70','￥35.70','¥ 35.70 元']) {
     const rows=L.list(db,'p','',{query})
     assert.deepEqual(ids(rows),['recent','income','older'])
-    assert.deepEqual(L.sum(rows),{income:3570,expense:3000,balance:570})
+    assert.deepEqual(L.sum(rows),{income:3570,expense:7140,balance:-3570})
   }
-  assert.deepEqual(L.list(db,'p','',{query:'30'}),[])
-  assert.deepEqual(ids(L.list(db,'p','',{query:'退款'})),['recent','older'])
-  assert.deepEqual(ids(L.list(db,'p','',{query:'微信'})),['recent','older'])
+  assert.deepEqual(L.list(db,'p','',{query:'41.40'}),[])
+  assert.deepEqual(L.list(db,'p','',{query:'退款'}),[])
+  db.entries[0].note='退款后的实际消费'
+  assert.deepEqual(ids(L.list(db,'p','',{query:'退款'})),['recent'])
 })
 
-test('金额范围支持单边、双边、相等上下限，叠加备注、渠道和二级分类筛选',()=>{
+test('金额范围支持单边、双边、相等上下限，叠加备注和二级分类筛选',()=>{
   const db=sample()
   const lookup=(min,max,options)=>ids(L.list(db,'p','',{...options,...L.amountRange(min,max)}))
-  assert.deepEqual(lookup('35.70','45',{query:'支付宝'}),['recent','other'])
+  assert.deepEqual(lookup('35.70','45',{query:'当地'}),['recent','other'])
   assert.deepEqual(lookup('35.70','35.70',{category:trip,subcategory:meals}),['recent','older'])
   assert.deepEqual(lookup('','35.7',{query:'小馆'}),['recent'])
   assert.deepEqual(lookup('35.71',''),['ordinary','other'])
